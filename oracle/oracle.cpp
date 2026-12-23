@@ -12,8 +12,13 @@
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#define private public // the alignment is not to be had otherwise
+#include "NES/NesCpu.h"
+#undef private
 #include "NES/Input/NesController.h"
 #include "NES/NesConsole.h"
+#include "NES/NesControlManager.h"
+#include "NES/NesMemoryManager.h"
 #include "NES/NesTypes.h"
 #include "Shared/BaseControlManager.h"
 #include "Shared/EmuSettings.h"
@@ -35,7 +40,7 @@ struct Frame {
   uint8_t command, pad[2];
 };
 
-struct Recorder : IInputProvider, INotificationListener {
+struct Recorder : IInputProvider, INotificationListener, INesMemoryHandler {
   Emulator *emu = nullptr;
   FILE *out = nullptr;
   std::vector<Frame> frames;
@@ -49,6 +54,24 @@ struct Recorder : IInputProvider, INotificationListener {
   uint8_t last_mode = 0;
   int best = 0;
 
+  // A movie with one input for each time the pads are taken, not for each frame
+  bool latches = false, strobe = false;
+  int alignment = 0;
+  std::vector<uint8_t> pads, taken;
+  size_t next = 0;
+  BaseControlDevice *device = nullptr;
+  NesControlManager *control = nullptr;
+
+  void GetMemoryRanges(MemoryRanges &) override {}
+  uint8_t ReadRam(uint16_t address) override { return control->ReadRam(address); }
+  void WriteRam(uint16_t address, uint8_t value) override {
+    bool high = value & 1;
+    if (high && !strobe && device) hold(device, next < pads.size() ? pads[next] : 0);
+    if (!high && strobe) taken.push_back(next < pads.size() ? pads[next] : 0), next++;
+    strobe = high;
+    control->WriteRam(address, value);
+  }
+
   std::mutex mutex;
   std::condition_variable wake;
   bool done = false;
@@ -58,6 +81,12 @@ struct Recorder : IInputProvider, INotificationListener {
     if (type != ConsoleNotificationType::GameLoaded) return;
     emu->RegisterInputProvider(this);
     memcpy(emu->GetMemory(MemoryType::NesInternalRam).Memory, power_on, kRam);
+    NesConsole *console = (NesConsole *)emu->GetConsoleUnsafe();
+    console->GetCpu()->_masterClock += 4 * alignment;
+    if (latches) {
+      control = (NesControlManager *)console->GetControlManager();
+      console->GetMemoryManager()->RegisterWriteHandler(this, 0x4016, 0x4016);
+    }
   }
 
   Frame at(long index) const {
@@ -91,8 +120,11 @@ struct Recorder : IInputProvider, INotificationListener {
     buffer[6] = flags, buffer[7] = state.Cpu.SP;
     buffer[8] = input.command, buffer[9] = input.pad[0], buffer[10] = input.pad[1], buffer[11] = 0;
     memcpy(buffer + 12, &changes, 2);
-    buffer[14] = buffer[15] = 0;
+    uint16_t count = (uint16_t)taken.size();
+    memcpy(buffer + 14, &count, 2);
     fwrite(buffer, 1, p - buffer, out);
+    fwrite(taken.data(), 1, count, out);
+    taken.clear();
 
     uint8_t mode = ram[0x770];
     if (mode == 2 && last_mode != 2) victories++;
@@ -121,10 +153,19 @@ struct Recorder : IInputProvider, INotificationListener {
     }
     if (device->GetPort() > 1) return false;
     uint8_t pad = at(poll).pad[device->GetPort()];
+    if (latches) {
+      if (device->GetPort()) return true;
+      this->device = device;
+      pad = next < pads.size() ? pads[next] : 0;
+    }
+    hold(device, pad);
+    return true;
+  }
+
+  static void hold(BaseControlDevice *device, uint8_t pad) {
     using B = NesController::Buttons;
     static const uint8_t buttons[8] = {B::Right, B::Left, B::Down, B::Up, B::Start, B::Select, B::B, B::A};
     for (int i = 0; i < 8; i++) device->SetBitValue(buttons[i], pad >> i & 1);
-    return true;
   }
 };
 
@@ -156,22 +197,29 @@ int main(int argc, char **argv) {
   }
 
   std::vector<uint8_t> input = read_file(argv[2]);
-  if (input.size() < 8 || memcmp(input.data(), "SMBI", 4)) return fprintf(stderr, "%s: not an input file\n", argv[2]), 1;
+  if (input.size() >= 9 && !memcmp(input.data(), "SMBL", 4)) {
+    recorder->latches = true;
+    recorder->alignment = input[8];
+    recorder->pads.assign(input.begin() + 9, input.end());
+    if (limit < 0) return fprintf(stderr, "%s: needs --frames\n", argv[2]), 2;
+  } else if (input.size() < 8 || memcmp(input.data(), "SMBI", 4)) return fprintf(stderr, "%s: not an input file\n", argv[2]), 1;
   uint32_t count;
   memcpy(&count, input.data() + 4, 4);
+  if (recorder->latches) count = 0;
   if (input.size() < 8 + (size_t)count * 3) return fprintf(stderr, "%s: cut short\n", argv[2]), 1;
   for (uint32_t i = 0; i < count; i++) {
     const uint8_t *f = &input[8 + i * 3];
     recorder->frames.push_back({f[0], {f[1], f[2]}});
   }
   recorder->polls = std::max(0L, (long)count - recorder->offset);
-  if (limit >= 0) recorder->polls = std::min(recorder->polls, limit);
+  if (recorder->latches) recorder->polls = limit;
+  else if (limit >= 0) recorder->polls = std::min(recorder->polls, limit);
 
   recorder->out = fopen(argv[3], "wb");
   if (!recorder->out) return perror(argv[3]), 1;
   uint32_t polls = (uint32_t)recorder->polls;
   memcpy(recorder->last, recorder->power_on, kRam);
-  uint8_t header[12] = {'S', 'M', 'B', 'T', 1};
+  uint8_t header[12] = {'S', 'M', 'B', 'T', (uint8_t)(recorder->latches ? 2 : 1), (uint8_t)recorder->alignment};
   memcpy(header + 8, &polls, 4);
   fwrite(header, 1, sizeof header, recorder->out);
   fwrite(recorder->power_on, 1, kRam, recorder->out);

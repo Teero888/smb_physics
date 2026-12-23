@@ -153,7 +153,8 @@ def bizhawk_log(text, key):
         if line in seen:
             frames.append(seen[line])
             continue
-        cells = "".join(line.split("|"))
+        # A number, such as SubNESHawk's reset cycle, counts as one button.
+        cells = re.sub(r" *-?\d+,", ".", "".join(line.split("|")))
         command, pads = 0, [0, 0]
         for name, char in zip(names, cells):
             if char in ". ":

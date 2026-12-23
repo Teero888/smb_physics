@@ -31,7 +31,7 @@ target_compile_options(smb_physics PRIVATE $<$<C_COMPILER_ID:GNU,Clang>:-Wall -W
 if(SMB_PHYSICS_TOOLS)
   target_compile_definitions(smb_physics PRIVATE SMB_STATS)
   find_package(Threads REQUIRED)
-  foreach(tool align bench check_random check_trace)
+  foreach(tool align bench check_random check_trace latches)
     add_executable(smb_${tool} tools/${tool}.c)
     target_link_libraries(smb_${tool} PRIVATE smb_physics Threads::Threads)
   endforeach()

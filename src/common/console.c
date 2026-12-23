@@ -302,7 +302,7 @@ COLD void write_register(C *c, const smb_rom *rom, uint16_t address, uint8_t val
     }
     return;
   }
-#ifdef SMB_RECORD
+#ifdef SMB_FULL
   record(c, address, value);
 #endif
   switch (address) {
@@ -314,6 +314,9 @@ COLD void write_register(C *c, const smb_rom *rom, uint16_t address, uint8_t val
     if (value & 0x10) c->missing |= SMB_MISSING_DMC;
     break;
   case 0x4016:
+#ifdef SMB_FULL
+    if (c->strobe || value & 1) take_pads(c, !(value & 1));
+#endif
     if (c->strobe && !(value & 1)) c->shift[0] = c->pad[0], c->shift[1] = c->pad[1];
     c->strobe = value & 1;
     break;
@@ -667,7 +670,7 @@ INLINE void execute(C *c, const smb_rom *rom, const bool fast, cpu *r) {
     r->pc = AB;
     /* The game waits for the next frame in an instruction that jumps to
        itself: go to the last round of it before anything happens. */
-    if (r->pc == from && !c->nmi_active) {
+    if (r->pc == from && !c->nmi_active && !c->polled && !c->drawn) {
       if (fast) settle(c, r), r->room = 0;
       int32_t rounds = (c->next - c->dot) / 9 - 1;
       if (rounds > 0) c->dot += rounds * 9, c->cycles += (uint64_t)(rounds * 3);
@@ -813,7 +816,7 @@ static void run(C *c, const smb_rom *rom, const bool *flag) {
   }
 }
 
-#ifndef SMB_RECORD
+#ifndef SMB_FULL
 
 /* ---- for the backends ---- */
 
@@ -847,7 +850,7 @@ void smb_console_write(C *c, const smb_rom *rom, uint16_t address, uint8_t value
 static void start(C *c, const smb_rom *rom) {
   c->pc = (uint16_t)(rom->prg[0x7ffd] << 8 | rom->prg[0x7ffc]);
   c->cycles = (uint64_t)-1;
-  c->dot = 1;
+  c->dot = 1 + c->alignment;
   c->event = SMB_EV_FRAME;
   c->next = kEventDot[SMB_EV_FRAME];
   c->odd = true;
@@ -869,14 +872,17 @@ static void start(C *c, const smb_rom *rom) {
   }
 }
 
-void smb_console_init(C *c, const smb_rom *rom, const uint8_t *ram) {
+static void power_on(C *c, const smb_rom *rom, const uint8_t *ram, int alignment) {
   memset(c, 0, sizeof *c);
+  c->alignment = (uint8_t)alignment;
   if (ram) memcpy(c->ram, ram, sizeof c->ram);
   c->sp = 0xfd;
   c->p = FI;
   start(c, rom);
   run(c, rom, &c->polled);
 }
+
+void smb_console_init(C *c, const smb_rom *rom, const uint8_t *ram) { power_on(c, rom, ram, 0); }
 
 const bool *smb_console_begin(C *c, smb_input input) {
   c->pad[0] = input.pad[0];
@@ -900,7 +906,11 @@ void smb_console_tick(C *c, const smb_rom *rom, smb_input input) {
   smb_console_end(c, rom, input);
 }
 
-#ifndef SMB_RECORD
+#ifndef SMB_FULL
+void smb_world_init_aligned(smb_world *world, const smb_rom *rom, const uint8_t *ram, int alignment) {
+  power_on(world, rom, ram, alignment);
+}
+
 void smb_world_ram_at_tick(const smb_world *world, uint8_t *ram) {
   memcpy(ram, world->ram, sizeof world->ram);
   for (int i = world->late_count; i-- > 0;) ram[world->late_address[i]] = world->late_value[i];

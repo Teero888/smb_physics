@@ -68,6 +68,7 @@ typedef struct smb_world {
   int32_t dot;     /* the last picture dot done, from line 0 */
   int32_t next;    /* the dot of the next event */
   uint8_t event;   /* which one it is */
+  uint8_t alignment; /* see smb_world_init_aligned */
 
   /* the processor */
   uint16_t pc;
@@ -115,6 +116,11 @@ bool smb_rom_load(smb_rom *rom, const void *data, size_t size);
    bytes) is what memory holds then; NULL for zeros. */
 void smb_world_init(smb_world *world, const smb_rom *rom, const uint8_t *ram);
 
+/* A console's picture unit starts 0, 1 or 2 dots ahead of its processor, by
+   chance. The above takes 0. The game does not care, but a program run through
+   its glitches may. */
+void smb_world_init_aligned(smb_world *world, const smb_rom *rom, const uint8_t *ram, int alignment);
+
 /* One video frame. */
 void smb_world_tick(smb_world *world, const smb_rom *rom, smb_input input);
 
@@ -125,15 +131,23 @@ typedef struct smb_sound_write {
   uint8_t value;
 } smb_sound_write;
 
-enum { SMB_SOUND_WRITES = 256 }; /* the game makes less than half as many */
+enum { SMB_SOUND_WRITES = 1024 }; /* more are left out; the game makes a few */
 
 typedef struct smb_sound {
   int count;
   smb_sound_write writes[SMB_SOUND_WRITES];
 } smb_sound;
 
-/* The same tick, with its sound. Much slower: for playing, not for searching. */
-void smb_world_tick_sound(smb_world *world, const smb_rom *rom, smb_input input, smb_sound *sound);
+/*
+ * The same tick with all there is to it. Much slower: for playing, not for
+ * searching.
+ *
+ * The game takes the state of the pads once a frame, but a program run through
+ * its glitches may do so any number of times: the first time it gets inputs[0],
+ * then inputs[1] and so on, and the last one from there on. Returns how many
+ * times it did. sound may be NULL.
+ */
+int smb_world_tick_full(smb_world *world, const smb_rom *rom, const smb_input *inputs, int count, smb_sound *sound);
 
 /* RAM (0x800 bytes) at the very dot the tick ended on, as emulators show it.
    Differs from world->ram only in the middle of a lag frame. */

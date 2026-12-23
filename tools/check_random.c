@@ -109,7 +109,7 @@ static void rollout(int number) {
     if (number % 16 == 0) { /* the tick with sound has to do the same */
       smb_world c = a;
       smb_sound sound;
-      smb_world_tick_sound(&c, &rom, input, &sound);
+      smb_world_tick_full(&c, &rom, &input, 1, &sound);
       smb_world_tick(&a, &rom, input);
       const char *what = difference(&a, &c);
       if (what || (a.read_pads && !sound.count)) bad++, printf("rollout %d tick %d: %s differs with sound\n", number, i, what ? what : "nothing");
