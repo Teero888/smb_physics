@@ -247,7 +247,13 @@ int main(int argc, char **argv) {
   emu->GetNotificationManager()->RegisterNotificationListener(recorder);
 
   auto start = std::chrono::steady_clock::now();
-  if (!emu->LoadRom(VirtualFile(std::string(argv[1])), VirtualFile())) return fprintf(stderr, "%s: cannot load\n", argv[1]), 1;
+  // Old headers cannot tell what memory a cartridge has, and Mesen assumes some
+  // at 0x6000. This one has none: say so in a new header.
+  std::vector<uint8_t> rom = read_file(argv[1]);
+  if (rom.size() > 0xa000) rom.erase(rom.begin(), rom.end() - 0xa000);
+  const uint8_t cartridge[16] = {'N', 'E', 'S', 0x1a, 2, 1, 1, 8};
+  rom.insert(rom.begin(), cartridge, cartridge + 16);
+  if (!emu->LoadRom(VirtualFile(rom.data(), rom.size(), "smb.nes"), VirtualFile())) return fprintf(stderr, "%s: cannot load\n", argv[1]), 1;
   {
     std::unique_lock<std::mutex> lock(recorder->mutex);
     recorder->wake.wait(lock, [&] { return recorder->done; });
