@@ -438,11 +438,11 @@ enum {
   M_WATER = 0x02,
   M_GROUND = 0x01,
   E_HURRY = 0x40,
-  E_ALT_GAME_OVER = 0x20,
-  E_LEVEL_DONE = 0x10,
+  E_LEVEL_DONE = 0x20,
+  E_ALT_GAME_OVER = 0x10,
   E_CASTLE_DONE = 0x08,
-  E_GAME_OVER = 0x04,
-  E_VICTORY = 0x02,
+  E_VICTORY = 0x04,
+  E_GAME_OVER = 0x02,
   E_DEATH = 0x01,
 };
 

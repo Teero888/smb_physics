@@ -1,0 +1,18 @@
+/* The routines smb_check_routines tries: name, address, the registers their
+   callers go on to use, and the call. */
+DO(frame, 0x8082, 0, run_frame(g))
+DO(draw_numbers, 0x8f06, 0, draw_numbers(g, a))
+DO(add_digits, 0x8f5f, 0, add_digits(g, y))
+DO(clear_screens, 0x8e19, 0, clear_screens(g))
+DO(hide_sprites, 0x8220, 0, hide_sprites(g))
+DO(build_level, 0x92b0, 0, build_level(g))
+DO(find_column, 0x9be1, 0, find_column(g, a))
+DO(write_text, 0x8808, 0, write_text(g, a))
+DO(run_screen, 0x8567, 0, run_screen(g))
+DO(upload_player_colors, 0x85f1, 0, upload_player_colors(g))
+DO(rotate_colors, 0x89e1, 0, rotate_colors(g))
+DO(write_block, 0x8a6d, 0, write_block(g, a, x))
+DO(replace_block, 0x8a61, 0, replace_block(g, a, x))
+DO(remove_block, 0x8a4d, 0, remove_block(g))
+DO(load_area, 0x9c03, 0, load_area(g))
+DO(choose_music, 0x90ed, 0, choose_music(g))

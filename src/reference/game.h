@@ -78,14 +78,14 @@ static inline void store(G *g, u8 zero, u8 index, u8 value) {
   R(address) = value;
 }
 
-/* One access to a register; the instruction's other cycles come before it. */
+/* One access to a register, with which the cycles counted so far end. */
 static inline u8 port_read(G *g, u16 address) {
-  smb_console_elapse(g->w, g->rom, g->cycles);
+  smb_console_elapse(g->w, g->rom, g->cycles - 1);
   g->cycles = 0;
   return smb_console_read(g->w, g->rom, address);
 }
 static inline void port_write(G *g, u16 address, u8 value) {
-  smb_console_elapse(g->w, g->rom, g->cycles);
+  smb_console_elapse(g->w, g->rom, g->cycles - 1);
   g->cycles = 0;
   smb_console_write(g->w, g->rom, address, value);
 }
