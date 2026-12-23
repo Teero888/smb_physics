@@ -478,7 +478,7 @@ static void player_meets_hammer(GAME, u8 x) {
   T(23);
   bool meet;
   CALL(0xd7d8, meet = meets_player(g, (u8)((x << 2) + 0x24)));
-  x = Z(OBJECT);
+  RELOAD(x);
   if (!meet) {
     T(14);
     R(MISC_COLLIDED + x) = 0;
@@ -661,7 +661,7 @@ static void player_meets_enemy(GAME, u8 x) {
   CALL(0xd86e, box = own_box(g));
   bool meet;
   CALL(0xd871, meet = meets_player(g, box));
-  x = Z(OBJECT);
+  RELOAD(x);
   if (!meet) {
     T(17);
     R(OBJ_COLLISION + ENEMY + x) = table(g, OBJ_COLLISION + ENEMY, x) & 0xfe;
@@ -765,7 +765,7 @@ static void enemies_meet(GAME, u8 x) {
     T(26);
     bool meet;
     CALL(0xda78, meet = boxes_meet(g, (u8)(i * 4 + 4), box));
-    x = Z(OBJECT);
+    RELOAD(x);
     u8 y = Z(1);
     if (!meet) {
       T(14);

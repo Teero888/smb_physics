@@ -18,6 +18,15 @@ typedef uint8_t u8;
 typedef int8_t s8;
 typedef uint16_t u16;
 
+/* Sixteen bytes at a time. Comparing gives 0xff for true. */
+typedef u8 bytes16 __attribute__((vector_size(16)));
+static inline int count16(bytes16 flags) { /* how many are not 0 */
+  uint64_t half[2];
+  memcpy(half, &flags, 16);
+  const uint64_t ones = 0x0101010101010101u;
+  return (int)((((half[0] & ones) + (half[1] & ones)) * ones) >> 56);
+}
+
 /* Every routine gets the world, the ROM and how deep the stack is, under one
    name: void f(GAME, u8 x) is called with f(g, x). */
 #define UNUSED __attribute__((unused))
@@ -95,5 +104,15 @@ static inline u16 jump_table(GAME, u16 from, u8 index) {
   Z(7) = load(g, 4, ++y);
   return pointer(g, 6);
 }
+
+/* The same, to switch on the index itself. */
+static inline u8 jump_index(GAME, u16 from, u8 index) {
+  (void)jump_table(g, from, index);
+  return index;
+}
+
+/* The slot being worked on, read back: the code that follows may count on a
+   small one, as nothing else happens but in broken memory. */
+#define RELOAD(x) ((x) = Z(OBJECT), (x) > 8 ? ((x) = 0, LEAVE()) : (void)0)
 
 #endif

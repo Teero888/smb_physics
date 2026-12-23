@@ -334,21 +334,21 @@ static void top_score(GAME) {
 
 static void run_screen(GAME) {
   T(10);
-  switch (jump_table(g, 0x856a, R(SCREEN_TASK))) {
-  case 0x858b: return init_screen(g);
-  case 0x859b: return setup_intro(g);
-  case 0x8652: return top_status_line(g);
-  case 0x865a: return bottom_status_line(g);
-  case 0x8693: return time_up(g);
-  case 0x889d: return wait_screen(g);
-  case 0x86a8: return intro(g);
-  case 0x86e6: return build_screen(g);
-  case 0x85bf: return area_palette(g);
-  case 0x85e3: return background_color(g);
-  case 0x8643: return alternate_palette(g);
-  case 0x86ff: return title_screen(g);
-  case 0x8732: return clear_uploads(g);
-  case 0x8749: return top_score(g);
+  switch (jump_index(g, 0x856a, R(SCREEN_TASK))) {
+  case 0: return init_screen(g);
+  case 1: return setup_intro(g);
+  case 2: return top_status_line(g);
+  case 3: return bottom_status_line(g);
+  case 4: return time_up(g);
+  case 5: case 7: return wait_screen(g);
+  case 6: return intro(g);
+  case 8: return build_screen(g);
+  case 9: return area_palette(g);
+  case 10: return background_color(g);
+  case 11: return alternate_palette(g);
+  case 12: return title_screen(g);
+  case 13: return clear_uploads(g);
+  case 14: return top_score(g);
   default: LEAVE();
   }
 }

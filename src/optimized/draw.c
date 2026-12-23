@@ -83,7 +83,8 @@ static void hide_enemy_row(GAME, u8 x, u8 by) {
 }
 static void hide_outside(GAME) {
   T(18);
-  u8 x = Z(OBJECT), bits = R(ENEMY_OFFSCREEN) >> 3;
+  u8 x, bits = R(ENEMY_OFFSCREEN) >> 3;
+  RELOAD(x);
   push(g, bits);
   if (R(ENEMY_OFFSCREEN) & 4) {
     T(8);
@@ -184,7 +185,7 @@ static void draw_hammer(GAME, u8 x) {
   value = table(g, 0xe4d8, pose);
   R(SPRITE_LOOK + at) = value;
   R(SPRITE_LOOK + 4 + at) = value;
-  x = Z(OBJECT);
+  RELOAD(x);
   if (!(R(MISC_OFFSCREEN) & 0xfc)) return T(7);
   T(20);
   Z(MISC_STATE + x) = 0;
@@ -295,7 +296,7 @@ static void draw_large_platform(GAME, u8 x) {
   u8 at = table(g, ENEMY_SPRITES_AT, x);
   Z(2) = at;
   CALL(0xe5d3, stack6(g, at + 3, R(ENEMY_SCREEN_X)));
-  x = Z(OBJECT);
+  RELOAD(x);
   u8 value = Z(OBJ_Y + ENEMY + x);
   CALL(0xe5da, fill4(g, at, value));
   bool small = R(AREA_KIND) == 3;
@@ -389,7 +390,7 @@ static void draw_block(GAME, u8 x) {
   }
   T(-1);
   T(15);
-  x = Z(OBJECT);
+  RELOAD(x);
   at = table(g, BLOCK_SPRITES_AT, x);
   if (R(AREA_KIND) == 1) T(1);
   else R(SPRITE_TILE + at) = 0x86, R(SPRITE_TILE + 4 + at) = 0x86, T(12);
@@ -773,7 +774,7 @@ static void draw_enemy(GAME, u8 x) {
   T(13);
   Z(0xef) = what;
   Z(0xec) = pose;
-  x = Z(OBJECT);
+  RELOAD(x);
   if (what != PODOBOO) {
     T(1);
   } else {

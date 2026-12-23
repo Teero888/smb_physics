@@ -494,11 +494,11 @@ static void move_player(GAME) {
   u8 state = Z(PLAYER_STATE);
   if (state != 3) R(CLIMB_TIMER) = 0x18, T(6);
   else T(1);
-  switch (jump_table(g, 0xb34e, state)) {
-  case 0xb35a: return on_ground(g);
-  case 0xb376: return jumping(g);
-  case 0xb36d: return falling(g);
-  case 0xb3cf: return climbing(g);
+  switch (jump_index(g, 0xb34e, state)) {
+  case 0: return on_ground(g);
+  case 1: return jumping(g);
+  case 2: return falling(g);
+  case 3: return climbing(g);
   default: LEAVE();
   }
 }
@@ -956,20 +956,20 @@ static void end_level(GAME) {
 
 static void run_player_task(GAME) {
   T(9);
-  switch (jump_table(g, 0xb04c, Z(PLAYER_TASK))) {
-  case 0x9131: return enter_level(g);
-  case 0xb1c7: return climb_out(g);
-  case 0xb206: return side_pipe_entry(g);
-  case 0xb1e5: return pipe_entry(g);
-  case 0xb2a4: return slide_down_flagpole(g);
-  case 0xb2ca: return end_level(g);
-  case 0x91cd: return lose_life(g);
-  case 0xb069: return player_enters(g);
-  case 0xb0e9: return run_player(g);
-  case 0xb233: return player_changes_size(g);
-  case 0xb245: return player_is_hurt(g);
-  case 0xb269: return player_dies(g);
-  case 0xb27d: return player_gets_fire(g);
+  switch (jump_index(g, 0xb04c, Z(PLAYER_TASK))) {
+  case 0: return enter_level(g);
+  case 1: return climb_out(g);
+  case 2: return side_pipe_entry(g);
+  case 3: return pipe_entry(g);
+  case 4: return slide_down_flagpole(g);
+  case 5: return end_level(g);
+  case 6: return lose_life(g);
+  case 7: return player_enters(g);
+  case 8: return run_player(g);
+  case 9: return player_changes_size(g);
+  case 10: return player_is_hurt(g);
+  case 11: return player_dies(g);
+  case 12: return player_gets_fire(g);
   default: LEAVE();
   }
 }

@@ -57,7 +57,7 @@ static void run_score(GAME, u8 x) {
     u8 digit = table(g, 0x84b7, kind) >> 4;
     R(DIGIT_CHANGE + digit) = table(g, 0x84b7, kind) & 0xf;
     CALL(0x84fd, add_points(g));
-    x = Z(OBJECT);
+    RELOAD(x);
   } else {
     T(2);
   }
@@ -101,7 +101,7 @@ static void run_score(GAME, u8 x) {
   if (alternate) {
     T(11);
     at = table(g, BLOCK_SPRITES_AT, R(BLOCK_WHICH));
-    x = Z(OBJECT);
+    RELOAD(x);
   }
   T(8);
   u8 y = table(g, FLOATEY_Y, x);
@@ -189,7 +189,7 @@ static void run_fireball(GAME, u8 x) {
   Z(2) = 3;
   CALL(0xb6cd, apply_gravity(g, 0, FIREBALL + x));
   CALL(0xb6d0, move_x(g, FIREBALL + x));
-  x = Z(OBJECT);
+  RELOAD(x);
   CALL(0xb6d5, locate_fireball(g, x));
   CALL(0xb6d8, fireball_outside(g, x));
   CALL(0xb6db, find_fireball_box(g, x));
@@ -381,7 +381,7 @@ static void run_flagpole(GAME) {
         u8 score = R(FLAG_SCORE), points = table(g, 0xb84b, score);
         R(DIGIT_CHANGE + table(g, 0xb850, score)) = points;
         CALL(0xb8a5, add_points(g));
-        x = Z(OBJECT);
+        RELOAD(x);
         Z(PLAYER_TASK) = 5;
       } else {
         T(46);
@@ -645,16 +645,16 @@ static void run_hammer(GAME, u8 x) {
       Z(2) = 4;
       CALL(0xbae8, apply_gravity(g, 0, MISC + x));
       CALL(0xbaeb, move_x(g, MISC + x));
-      x = Z(OBJECT);
+      RELOAD(x);
       CALL(0xbb28, player_meets_hammer(g, x));
-      x = Z(OBJECT);
+      RELOAD(x);
     } else {
       if (state == 2) {
         T(35);
         Z(OBJ_Y_SPEED + MISC + x) = 0xfe;
         R(ENEMY_STATE + y) = table(g, ENEMY_STATE, y) & 0xf7;
         u8 speed = table(g, 0xba92, R(OBJ_DIRECTION + ENEMY + y) - 1);
-        x = Z(OBJECT);
+        RELOAD(x);
         Z(OBJ_X_SPEED + MISC + x) = speed;
       } else {
         T(4);
@@ -934,12 +934,12 @@ static void bump_block(GAME) {
   T(12);
   if (kind >= 9) kind -= 5, T(2);
   else T(1);
-  switch (jump_table(g, 0xbdbd, (u8)kind)) {
-  case 0xbdd2: T(10); return power_up_from_block(g, x, 0);
-  case 0xbdd5: T(6); return power_up_from_block(g, x, 2);
-  case 0xbdd8: T(2); return power_up_from_block(g, x, 3);
-  case 0xbb38: return coin_from_block(g, x);
-  case 0xbddf:
+  switch (jump_index(g, 0xbdbd, (u8)kind)) {
+  case 0: case 4: T(10); return power_up_from_block(g, x, 0);
+  case 6: T(6); return power_up_from_block(g, x, 2);
+  case 3: case 8: T(2); return power_up_from_block(g, x, 3);
+  case 1: case 2: case 7: return coin_from_block(g, x);
+  case 5:
     T(18);
     CALL(0xbde4, grow_vine(g, 5, R(BLOCK_WHICH)));
     return;
@@ -1056,7 +1056,7 @@ static void run_block(GAME, u8 x) {
   if (state == 1) {
     T(42);
     CALL(0xbeb3, move_block_y(g, BLOCK + x));
-    x = Z(OBJECT);
+    RELOAD(x);
     CALL(0xbeb8, locate_blocks(g, x));
     CALL(0xbebb, block_outside(g, x));
     CALL(0xbebe, draw_block(g, x));
@@ -1073,7 +1073,7 @@ static void run_block(GAME, u8 x) {
     CALL(0xbe83, move_x(g, BLOCK + x));
     CALL(0xbe8b, move_block_y(g, BLOCK + 2 + x));
     CALL(0xbe8e, move_x(g, BLOCK + 2 + x));
-    x = Z(OBJECT);
+    RELOAD(x);
     CALL(0xbe93, locate_blocks(g, x));
     CALL(0xbe96, block_outside(g, x));
     CALL(0xbe99, draw_chunks(g, x));

@@ -366,22 +366,22 @@ play:
 
 static void title_mode(GAME) {
   T(10);
-  switch (jump_table(g, 0x8234, R(MODE_TASK))) {
-  case 0x8fcf: return init_game(g);
-  case 0x8567: return run_screen(g);
-  case 0x9061: return game_setup(g);
-  case 0x8245: return run_menu(g);
+  switch (jump_index(g, 0x8234, R(MODE_TASK))) {
+  case 0: return init_game(g);
+  case 1: return run_screen(g);
+  case 2: return game_setup(g);
+  case 3: return run_menu(g);
   default: LEAVE();
   }
 }
 
 static void game_mode(GAME) {
   T(10);
-  switch (jump_table(g, 0xaedf, R(MODE_TASK))) {
-  case 0x8fe4: return init_area(g);
-  case 0x8567: return run_screen(g);
-  case 0x9071: return level_setup(g);
-  case 0xaeea: return run_game(g);
+  switch (jump_index(g, 0xaedf, R(MODE_TASK))) {
+  case 0: return init_area(g);
+  case 1: return run_screen(g);
+  case 2: return level_setup(g);
+  case 3: return run_game(g);
   default: LEAVE();
   }
 }
@@ -563,12 +563,12 @@ static void end_world(GAME) {
 
 static void victory_task(GAME) {
   T(10);
-  switch (jump_table(g, 0x83a3, R(MODE_TASK))) {
-  case 0xcfec: return collapse_bridge(g);
-  case 0x83b0: return setup_victory(g);
-  case 0x83bd: return victory_walk(g);
-  case 0x83f6: return victory_messages(g);
-  case 0x8461: return end_world(g);
+  switch (jump_index(g, 0x83a3, R(MODE_TASK))) {
+  case 0: return collapse_bridge(g);
+  case 1: return setup_victory(g);
+  case 2: return victory_walk(g);
+  case 3: return victory_messages(g);
+  case 4: return end_world(g);
   default: LEAVE();
   }
 }
@@ -639,21 +639,21 @@ static void run_game_over(GAME) {
 }
 static void game_over_mode(GAME) {
   T(10);
-  switch (jump_table(g, 0x921b, R(MODE_TASK))) {
-  case 0x9224: return setup_game_over(g);
-  case 0x8567: return run_screen(g);
-  case 0x9237: return run_game_over(g);
+  switch (jump_index(g, 0x921b, R(MODE_TASK))) {
+  case 0: return setup_game_over(g);
+  case 1: return run_screen(g);
+  case 2: return run_game_over(g);
   default: LEAVE();
   }
 }
 
 static void run_mode(GAME) {
   T(10);
-  switch (jump_table(g, 0x8215, R(MODE))) {
-  case 0x8231: return title_mode(g);
-  case 0xaedc: return game_mode(g);
-  case 0x838b: return victory_mode(g);
-  case 0x9218: return game_over_mode(g);
+  switch (jump_index(g, 0x8215, R(MODE))) {
+  case 0: return title_mode(g);
+  case 1: return game_mode(g);
+  case 2: return victory_mode(g);
+  case 3: return game_over_mode(g);
   default: LEAVE();
   }
 }

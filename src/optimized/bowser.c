@@ -67,7 +67,7 @@ static void collapse_bridge(GAME) {
     Z(4) = table(g, 0xcfdd, R(BRIDGE_STEP));
     u8 at = R(UPLOAD1_AT) + 1;
     CALL(0xd039, upload_tiles(g, 0x0c, at));
-    x = Z(OBJECT);
+    RELOAD(x);
     CALL(0xd03e, (T(21), R(UPLOAD1_AT) = at + 9));
     Z(SQUARE2_SOUND) = S2_BLAST;
     Z(NOISE_SOUND) = N_BRICK;
@@ -264,7 +264,7 @@ static void flame_moves(GAME, u8 x) {
   }
   T(-1);
   T(24);
-  x = Z(OBJECT);
+  RELOAD(x);
   CALL(0xd265, enemy_outside(g, x));
   at = table(g, ENEMY_SPRITES_AT, x);
   u8 bits = R(ENEMY_OFFSCREEN);
@@ -346,9 +346,9 @@ static void run_star_flag(GAME, u8 x) {
   u8 task = R(FLAG_TASK);
   if (task >= 5) return T(8);
   T(6);
-  switch (jump_table(g, 0xd2e5, task)) {
-  case 0xd311: return T(6);
-  case 0xd2f2: {
+  switch (jump_index(g, 0xd2e5, task)) {
+  case 0: return T(6);
+  case 1: {
     T(10);
     u8 digit = R(CLOCK + 2), count = digit, state = 5;
     if (digit == 1) {
@@ -370,7 +370,7 @@ static void run_star_flag(GAME, u8 x) {
     Z(ENEMY_STATE + x) = state;
     return next_flag_task(g);
   }
-  case 0xd312:
+  case 2:
     T(14);
     if (!(R(CLOCK) | R(CLOCK + 1) | R(CLOCK + 2))) return T(1), next_flag_task(g);
     T(7);
@@ -381,7 +381,7 @@ static void run_star_flag(GAME, u8 x) {
     CALL(0xd32e, add_digits(g, 0x23));
     R(DIGIT_CHANGE + 5) = 5;
     return end_points(g);
-  case 0xd34e:
+  case 3:
     T(8);
     if (Z(OBJ_Y + ENEMY + x) >= 0x72) {
       T(9);
@@ -405,7 +405,7 @@ static void run_star_flag(GAME, u8 x) {
     R(ENEMY_SLOW_TIMER + x) = 6;
     R(FLAG_TASK)++;
     return;
-  case 0xd3a2:
+  case 4:
     T(12);
     CALL(0xd3a2, draw_star_flag(g, x));
     if (table(g, ENEMY_SLOW_TIMER, x)) return T(7);

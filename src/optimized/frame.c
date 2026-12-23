@@ -99,59 +99,57 @@ static void pause(GAME) {
 
 /* Objects take turns at the sprites the console draws first. */
 static void shuffle_sprites(GAME) {
-  T(11);
   Z(0) = 0x28;
-  for (int x = 14; x >= 0; x--) {
-    T(9);
-    u8 at = R(SPRITES_AT + x);
-    if (at >= 0x28) {
-      T(17);
-      int sum = at + table(g, SHUFFLE_BY, R(SHUFFLE_AT));
-      if (sum > 0xff) sum = (sum & 0xff) + 0x28, T(5);
-      else T(1);
-      R(SPRITES_AT + x) = (u8)sum;
-    } else {
-      T(1);
-    }
-    T(5);
-  }
-  T(-1);
-  T(18);
-  u8 next = R(SHUFFLE_AT) + 1;
+  u8 *places = &R(SPRITES_AT), next = R(SHUFFLE_AT), by = R(SHUFFLE_BY + next);
+  if (next > 2) return LEAVE();
+  /* all fifteen at once; the byte behind them stays */
+  bytes16 at, step = {0}, first = {0};
+  step = step + by, first = first + 0x28;
+  memcpy(&at, places, 16);
+  bytes16 moves = (bytes16)(at >= first), moved = at + step, over = (bytes16)(moved < step) & moves;
+  moved = moved + (over & first);
+  at = (moved & moves) | (at & ~moves);
+  u8 last = places[15];
+  memcpy(places, &at, 16);
+  places[15] = last;
+  moves[15] = over[15] = 0;
+  T(11 + 15 * 15 - 1 + 18 + 17 * count16(moves) + 4 * count16(over));
+  next++;
   if (next == 3) next = 0, T(2);
   else T(1);
   R(SHUFFLE_AT) = next;
   for (int x = 8, y = 2; y >= 0; x -= 3, y--) {
-    T(39);
-    u8 at = R(SPRITES_AT + 5 + y);
-    R(MISC_SPRITES_AT - 2 + x) = at;
-    R(MISC_SPRITES_AT - 1 + x) = at + 8;
-    R(MISC_SPRITES_AT + x) = at + 16;
+    u8 from = places[5 + y];
+    R(MISC_SPRITES_AT - 2 + x) = from;
+    R(MISC_SPRITES_AT - 1 + x) = from + 8;
+    R(MISC_SPRITES_AT + x) = from + 16;
   }
-  T(-2);
-  T(6);
+  T(3 * 39 - 2 + 6);
 }
 
-static void hide_from(GAME, u8 first) {
-  T(2);
-  u8 y = first;
-  do {
-    R(SPRITE_Y + y) = 0xf8;
-    y += 4;
-    T(16);
-  } while (y);
-  T(-1);
-  T(6);
-}
 
+/* Moves all sprites below the picture. */
+static void hide_all(GAME) {
+  static const u8 row[16] = {0xf8, 0, 0, 0, 0xf8, 0, 0, 0, 0xf8, 0, 0, 0, 0xf8, 0, 0, 0};
+  bytes16 hidden, line;
+  memcpy(&hidden, row, 16);
+  bytes16 others = (bytes16)(hidden == 0);
+  for (int i = 0; i < 0x100; i += 16) {
+    memcpy(&line, &R(SPRITES + i), 16);
+    line = (line & others) | hidden;
+    memcpy(&R(SPRITES + i), &line, 16);
+  }
+}
 static void hide_sprites(GAME) {
-  T(6);
-  hide_from(g, 0);
+  T(6 + 2 + 64 * 16 - 1 + 6);
+  hide_all(g);
 }
 
 static void hide_moving_sprites(GAME) {
-  T(2);
-  hide_from(g, 4);
+  T(2 + 2 + 63 * 16 - 1 + 6);
+  u8 first = R(SPRITE_Y);
+  hide_all(g);
+  R(SPRITE_Y) = first;
 }
 
 /* One number of the status bar: coins and score by player, top score, clock. */
@@ -227,23 +225,15 @@ static void add_digits(GAME, u8 y) {
   T(6);
 }
 
+static uint64_t six_digits(const u8 *at) {
+  return (uint64_t)((uint32_t)at[0] << 24 | (uint32_t)at[1] << 16 | (uint32_t)at[2] << 8 | at[3]) << 16 | (uint64_t)(at[4] << 8 | at[5]);
+}
 static void check_top_score(GAME, u8 last) {
-  T(4);
-  int borrow = 0;
-  for (int i = 5; i >= 0; i--) {
-    T(15);
-    borrow = R(SCORES + last - 5 + i) - R(TOP_SCORE + i) - borrow < 0;
-  }
-  T(-1);
-  T(2);
-  if (borrow) return T(7);
-  T(4);
-  for (int i = 0; i < 6; i++) {
-    T(18);
-    R(TOP_SCORE + i) = R(SCORES + last - 5 + i);
-  }
-  T(-1);
-  T(6);
+  T(4 + 6 * 15 - 1 + 2);
+  const u8 *score = &R(SCORES + last - 5);
+  if (six_digits(score) < six_digits(&R(TOP_SCORE))) return T(7);
+  T(4 + 6 * 18 - 1 + 6);
+  memcpy(&R(TOP_SCORE), score, 6);
 }
 
 static void check_top_scores(GAME) {
@@ -253,6 +243,16 @@ static void check_top_scores(GAME) {
   check_top_score(g, 11);
 }
 
+/* Counts eight timers down to zero; returns how many were running. */
+static inline int count_down(u8 *timers, uint64_t which) {
+  const uint64_t low = 0x7f7f7f7f7f7f7f7fu, ones = 0x0101010101010101u;
+  uint64_t eight;
+  memcpy(&eight, timers, 8);
+  uint64_t running = (((eight & low) + low) | eight) >> 7 & ones & which;
+  eight -= running;
+  memcpy(timers, &eight, 8);
+  return (int)(running * ones >> 56);
+}
 static void run_timers(GAME) {
   T(6);
   if (R(TIMERS_HELD)) {
@@ -262,44 +262,45 @@ static void run_timers(GAME) {
     T(2);
   }
   T(10);
-  int x = 0x14;
+  u8 *timers = &R(TIMERS);
+  uint64_t some = 0;
+  memset(&some, 0xff, 5);
+  int running = count_down(timers, ~(uint64_t)0) + count_down(timers + 8, ~(uint64_t)0);
   if (--R(TIMERS_SLOW) & 0x80) {
-    T(8);
     R(TIMERS_SLOW) = 0x14;
-    x = 0x23;
+    running += count_down(timers + 16, ~(uint64_t)0) + count_down(timers + 24, ~(uint64_t)0);
+    memset(&some, 0, 8), memset(&some, 0xff, 4);
+    running += count_down(timers + 32, some);
+    T(8 + 0x24 * 12 - 1);
   } else {
-    T(1);
+    running += count_down(timers + 16, some);
+    T(1 + 0x15 * 12 - 1);
   }
-  for (; x >= 0; x--) {
-    T(11);
-    if (R(TIMERS + x)) R(TIMERS + x)--, T(7);
-    else T(1);
-  }
-  T(-1);
+  T(6 * running);
 }
 
+/* A shift register of seven bytes. */
 static void next_random(GAME) {
-  T(26);
-  Z(0) = R(RANDOM) & 2;
-  bool carry = Z(0) ^ (R(RANDOM + 1) & 2);
-  if (carry) T(2);
-  else T(1);
-  for (int x = 0; x < 7; x++) {
-    T(14);
-    u8 bits = R(RANDOM + x);
-    R(RANDOM + x) = (u8)(bits >> 1 | carry << 7);
-    carry = bits & 1;
-  }
-  T(-1);
+  u8 *random = &R(RANDOM);
+  Z(0) = random[0] & 2;
+  uint64_t carry = (random[0] ^ random[1]) >> 1 & 1;
+  T(26 + 1 + (int)carry + 7 * 14 - 1);
+  uint64_t bits = six_digits(random) << 8 | random[6];
+  bits = bits >> 1 | carry << 55;
+  for (int i = 6; i >= 0; i--, bits >>= 8) random[i] = (u8)bits;
 }
 
 /* ---- the picture ---- */
 
 #define DOT(line, dot) ((line) * SMB_LINE_DOTS + (dot))
 
+enum { USUAL_HIT = DOT(30, 0x58 + 3) };
+
 /* Where sprite 0 first covers something of the background, with the screen not
    scrolled: the dot, or -1. */
 static int find_hit(const smb_world *restrict w, const smb_rom *restrict rom) {
+  /* nearly always it is the coin at the top */
+  if (!memcmp(w->oam, "\x18\xff\x23\x58", 4) && w->vram[0x6b] == 0x2e && (w->control & 0x18) == 0x10) return USUAL_HIT;
   const u8 *sprite = w->oam;
   int left = sprite[3];
   for (int row = 0; row < 8; row++) {

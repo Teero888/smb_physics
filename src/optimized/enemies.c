@@ -219,7 +219,7 @@ static void start_spiny(GAME, u8 x, u8 y) {
   }
   T(-1);
   T(16);
-  x = Z(OBJECT);
+  RELOAD(x);
   u8 speed;
   CALL(0xc41d, speed = follow_speed(g, x));
   if (Z(OBJ_X_SPEED) >= 8) {
@@ -470,13 +470,13 @@ static void start_frenzy(GAME, u8 x) {
   T(18);
   u8 kind = Z(ENEMY_KIND + x);
   R(FRENZY) = kind;
-  switch (jump_table(g, 0xc7a8, (u8)(kind - SPINY))) {
-  case 0xc3a4: return lakitu_and_spinies(g, x);
-  case 0xc7b7: return T(6);
-  case 0xc4a8: return flying_cheep(g, x);
-  case 0xc5a3: return bowser_flame(g, x);
-  case 0xc63d: return firework(g, x);
-  case 0xc69c: return bullets_and_cheeps(g, x);
+  switch (jump_index(g, 0xc7a8, (u8)(kind - SPINY))) {
+  case 0: return lakitu_and_spinies(g, x);
+  case 1: return T(6);
+  case 2: return flying_cheep(g, x);
+  case 3: return bowser_flame(g, x);
+  case 4: return firework(g, x);
+  case 5: return bullets_and_cheeps(g, x);
   default: LEAVE();
   }
 }
@@ -639,67 +639,67 @@ static void start_kind(GAME, u8 x) {
   if (kind < 0x15) Z(OBJ_Y + ENEMY + x) += 8, R(ENEMY_OUTSIDE + x) = 1, T(21);
   else T(1);
   T(6);
-  switch (jump_table(g, 0xc27f, kind)) {
-  case 0xc30e: return start_normal(g, x);
-  case 0xc31e:
+  switch (jump_index(g, 0xc27f, kind)) {
+  case 0: case 1: case 2: return start_normal(g, x);
+  case 3:
     T(18);
     CALL(0xc31e, start_normal(g, x));
     Z(ENEMY_STATE + x) = 1;
     return;
-  case 0xc2f0:
-  case 0xc881: return T(6);
-  case 0xc328: return start_hammer_bro(g, x);
-  case 0xc2f1:
+  case 4: case 9: case 19: case 25: case 26: case 32: case 33: case 34: case 35: case 48: case 49: case 50: case 51: case 52:
+  case 54: return T(6);
+  case 5: return start_hammer_bro(g, x);
+  case 6:
     T(9);
     CALL(0xc2f1, start_normal(g, x));
     return start_small(g, x);
-  case 0xc342:
+  case 7:
     T(6);
     Z(ENEMY_VAR_1 + x) = 0;
     return start_small(g, x);
-  case 0xc36b:
+  case 8:
     T(19);
     Z(OBJ_DIRECTION + ENEMY + x) = 2;
     R(OBJ_BOX_KIND + ENEMY + x) = 9;
     return;
-  case 0xc375:
+  case 10: case 11:
     T(31);
     CALL(0xc375, start_small(g, x));
     Z(ENEMY_VAR_1 + x) = table(g, RANDOM, x) & 0x10;
     R(ENEMY_VAR_5 + x) = Z(OBJ_Y + ENEMY + x);
     return;
-  case 0xc2f7: return start_podoboo(g, x);
-  case 0xc787: return init_piranha(g, x);
-  case 0xc7d1:
+  case 12: return start_podoboo(g, x);
+  case 13: return init_piranha(g, x);
+  case 14:
     T(12);
     Z(OBJ_DIRECTION + ENEMY + x) = 2;
     Z(OBJ_X_SPEED + ENEMY + x) = 0xf8;
     return set_tall_box(g, x);
-  case 0xc34a: return start_paratroopa(g, x);
-  case 0xc33d: return start_still(g, x);
-  case 0xc385:
+  case 15: return start_paratroopa(g, x);
+  case 16: return start_still(g, x);
+  case 17:
     T(6);
     if (R(FRENZY)) return T(4), erase_enemy(g, x);
     return start_lakitu(g, x);
-  case 0xc7a0: return start_frenzy(g, x);
-  case 0xc7b8: return stop_frenzy(g, x);
-  case 0xc459:
+  case 18: case 20: case 21: case 22: case 23: return start_frenzy(g, x);
+  case 24: return stop_frenzy(g, x);
+  case 31:
     T(6);
     CALL(0xc459, duplicate_enemy(g, x));
     return start_firebar(g, x);
-  case 0xc45c: return start_firebar(g, x);
-  case 0xc7df: return start_balance(g, x);
-  case 0xc812: return start_up_platform(g, x);
-  case 0xc83f: return start_large_lift(g, x, true);
-  case 0xc845: return start_large_lift(g, x, false);
-  case 0xc80b: return start_side_platform(g, x);
-  case 0xc803: return start_drop_platform(g, x);
-  case 0xc84b: return start_lift(g, x, true);
-  case 0xc857: return start_lift(g, x, false);
-  case 0xc549: return start_bowser(g, x);
-  case 0xbc60: return start_power_up(g);
-  case 0xb91e: return grow_vine(g, x, (u8)(2 * kind + 2));
-  case 0xc307:
+  case 27: case 28: case 29: case 30: return start_firebar(g, x);
+  case 36: return start_balance(g, x);
+  case 37: return start_up_platform(g, x);
+  case 38: return start_large_lift(g, x, true);
+  case 39: return start_large_lift(g, x, false);
+  case 40: case 42: return start_side_platform(g, x);
+  case 41: return start_drop_platform(g, x);
+  case 43: return start_lift(g, x, true);
+  case 44: return start_lift(g, x, false);
+  case 45: return start_bowser(g, x);
+  case 46: return start_power_up(g);
+  case 47: return grow_vine(g, x, (u8)(2 * kind + 2));
+  case 53:
     T(12);
     Z(OBJ_Y + ENEMY + x) = 0xb8;
     return;
@@ -1520,20 +1520,20 @@ done:
 }
 static void move_enemy(GAME, u8 x) {
   T(10);
-  switch (jump_table(g, 0xc907, Z(ENEMY_KIND + x))) {
-  case 0xca77: return enemy_walks(g, x);
-  case 0xc9d8: return hammer_bro_moves(g, x);
-  case 0xcb89: return blooper_moves(g, x);
-  case 0xcc36: return bullet_moves(g, x);
-  case 0xc934: return T(6);
-  case 0xcc4a: return cheep_moves(g, x);
-  case 0xc9b0: return podoboo_moves(g, x);
-  case 0xd3b0: return piranha_moves(g, x);
-  case 0xcaf9: return enemy_hops(g, x);
-  case 0xcaff: return red_paratroopa_moves(g, x);
-  case 0xcb25: return green_paratroopa_moves(g, x);
-  case 0xcf28: return lakitu_moves(g, x);
-  case 0xcedf: return flying_cheep_moves(g, x);
+  switch (jump_index(g, 0xc907, Z(ENEMY_KIND + x))) {
+  case 0: case 1: case 2: case 3: case 4: case 6: case 18: return enemy_walks(g, x);
+  case 5: return hammer_bro_moves(g, x);
+  case 7: return blooper_moves(g, x);
+  case 8: return bullet_moves(g, x);
+  case 9: case 19: return T(6);
+  case 10: case 11: return cheep_moves(g, x);
+  case 12: return podoboo_moves(g, x);
+  case 13: return piranha_moves(g, x);
+  case 14: return enemy_hops(g, x);
+  case 15: return red_paratroopa_moves(g, x);
+  case 16: return green_paratroopa_moves(g, x);
+  case 17: return lakitu_moves(g, x);
+  case 20: return flying_cheep_moves(g, x);
   default: LEAVE();
   }
 }
@@ -1726,7 +1726,7 @@ static void run_firebar(GAME, u8 x) {
   Z(6) = R(ENEMY_SCREEN_X);
   Z(0) = 1;
   CALL(0xcd89, firebar_ball(g, y));
-  x = Z(OBJECT);
+  RELOAD(x);
   u8 balls = 5;
   if (Z(ENEMY_KIND + x) >= 0x1f) balls = 11, T(2);
   else T(1);
@@ -1858,29 +1858,29 @@ static void run_enemy(GAME, u8 x) {
     return load_enemy(g, x);
   }
   T(16);
-  x = Z(OBJECT);
+  RELOAD(x);
   u8 kind = Z(ENEMY_KIND + x), which = 0;
   if (kind >= 0x15) which = kind - 0x14, T(4);
   else T(1);
   T(6);
-  switch (jump_table(g, 0xc88f, which)) {
-  case 0xc8e0: return run_normal(g, x);
-  case 0xc935: return run_flame(g, x);
-  case 0xd295: return run_firework(g, x);
-  case 0xc8d6: return T(6);
-  case 0xc947:
+  switch (jump_index(g, 0xc88f, which)) {
+  case 0: return run_normal(g, x);
+  case 1: return run_flame(g, x);
+  case 2: return run_firework(g, x);
+  case 3: case 4: case 5: case 6: case 15: case 28: case 31: return T(6);
+  case 7: case 8: case 9: case 10: case 11: case 12: case 13: case 14:
     T(9);
     CALL(0xc947, run_firebar(g, x));
     return drop_if_outside(g, x);
-  case 0xc965: return run_large_platform(g, x);
-  case 0xc94d: return run_small_platform(g, x);
-  case 0xd065: return run_bowser(g, x);
-  case 0xbc85: return run_power_up(g);
-  case 0xb94b: return run_vine(g, x);
-  case 0xd2d9: return run_star_flag(g, x);
-  case 0xb8ba: return run_spring(g, x);
-  case 0xb7a4: return run_warp_zone(g, x);
-  case 0xc8d7: return show_enemy(g, x);
+  case 16: case 17: case 18: case 19: case 20: case 21: case 22: return run_large_platform(g, x);
+  case 23: case 24: return run_small_platform(g, x);
+  case 25: return run_bowser(g, x);
+  case 26: return run_power_up(g);
+  case 27: return run_vine(g, x);
+  case 29: return run_star_flag(g, x);
+  case 30: return run_spring(g, x);
+  case 32: return run_warp_zone(g, x);
+  case 33: return show_enemy(g, x);
   default: LEAVE();
   }
 }

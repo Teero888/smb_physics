@@ -43,7 +43,8 @@ static void stop_pair(GAME, u8 x, u8 y) {
 static void start_fall(GAME, u8 partner) {
   T(41);
   CALL(0xd59a, enemy_outside(g, partner));
-  u8 x = Z(OBJECT);
+  u8 x;
+  RELOAD(x);
   CALL(0xd59f, show_score(g, x, 6));
   R(FLOATEY_X + x) = R(PLAYER_SCREEN_X);
   R(FLOATEY_Y + x) = Z(OBJ_Y);
@@ -135,7 +136,7 @@ static void balance_moves(GAME, u8 x) {
     CALL(0xd5bd, falling_platform_moves(g, x));
     x = pop(g);
     CALL(0xd5c2, falling_platform_moves(g, x));
-    x = Z(OBJECT);
+    RELOAD(x);
     on = table(g, PLATFORM_TOUCHED, x);
     if (on & 0x80) {
       T(1);
@@ -257,27 +258,27 @@ static void lift_moves(GAME, u8 x) {
 static void move_large_platform(GAME, u8 x) {
   T(14);
   u8 moved;
-  switch (jump_table(g, 0xc987, (u8)(Z(ENEMY_KIND + x) - 0x24))) {
-  case 0xd432: return balance_moves(g, x);
-  case 0xd5d3: return up_platform_moves(g, x);
-  case 0xd64f:
+  switch (jump_index(g, 0xc987, (u8)(Z(ENEMY_KIND + x) - 0x24))) {
+  case 0: return balance_moves(g, x);
+  case 1: return up_platform_moves(g, x);
+  case 2: case 3:
     T(9);
     CALL(0xd64f, lift_moves(g, x));
     return carry_if_touched(g, x);
-  case 0xd607:
+  case 4:
     T(20);
     CALL(0xd609, swing_x(g, x, 0x0e));
     CALL(0xd60c, move_swinging(g, x));
     if (table(g, PLATFORM_TOUCHED, x) & 0x80) return T(7);
     return carry_player_x(g, x);
-  case 0xd631:
+  case 5:
     T(6);
     if (table(g, PLATFORM_TOUCHED, x) & 0x80) return T(7);
     T(18);
     CALL(0xd636, drop_platform_moves(g, x));
     CALL(0xd639, carry_player(g, x));
     return;
-  case 0xd63d:
+  case 6:
     T(15);
     CALL(0xd63d, moved = move_enemy_x(g, x));
     Z(0) = moved;
@@ -374,7 +375,7 @@ static void player_meets_large(GAME, u8 x) {
   if (Z(ENEMY_KIND + x) == 0x24) {
     T(12);
     CALL(0xdb5c, check_large_platform(g, Z(ENEMY_STATE + x)));
-    x = Z(OBJECT);
+    RELOAD(x);
   } else {
     T(1);
   }

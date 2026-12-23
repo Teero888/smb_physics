@@ -13,7 +13,7 @@ static void read_pad(GAME, u8 buttons, u8 x);
 static void read_pads(GAME);
 static void pause(GAME);
 static void shuffle_sprites(GAME);
-static void hide_from(GAME, u8 first);
+static void hide_all(GAME);
 static void hide_sprites(GAME);
 static void hide_moving_sprites(GAME);
 static void draw_number(GAME, u8 which);

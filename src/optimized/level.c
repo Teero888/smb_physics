@@ -287,10 +287,10 @@ static void cannon(GAME, u8 slot) {
 
 static void style_object(GAME, u8 slot) {
   T(10);
-  switch (jump_table(g, 0x9743, R(LEVEL_STYLE))) {
-  case 0x974c: return tree(g, slot);
-  case 0x9778: return mushroom(g, slot);
-  case 0x9a69: return cannon(g, slot);
+  switch (jump_index(g, 0x9743, R(LEVEL_STYLE))) {
+  case 0: return tree(g, slot);
+  case 1: return mushroom(g, slot);
+  case 2: return cannon(g, slot);
   default: LEAVE();
   }
 }
@@ -1074,10 +1074,10 @@ static void next_column(GAME) {
 /* Two columns take eight steps, one a frame while the game runs. */
 static void level_task(GAME, u8 task) {
   T(6);
-  switch (jump_table(g, 0x92c8, task)) {
-  case 0x92db: return next_column(g);
-  case 0x88ae: return upload_column(g);
-  case 0x93fc: return build_column(g);
+  switch (jump_index(g, 0x92c8, task)) {
+  case 0: case 4: return next_column(g);
+  case 1: case 2: case 5: case 6: return upload_column(g);
+  case 3: case 7: return build_column(g);
   default: LEAVE();
   }
 }
