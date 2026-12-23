@@ -584,7 +584,7 @@ static void victory_mode(G *g) {
     T(1);
   }
   T(9);
-  CALL(0x839a, place_player(g));
+  CALL(0x839a, locate_player(g));
   draw_player(g);
 }
 

@@ -488,19 +488,9 @@ void rotate_colors(G *g) {
   R(COLOR_ROTATION) = 0;
 }
 
-/* The four tiles of one block, at "at", for the block at (6),(2). */
-void upload_block(G *g, u8 kind, u8 x, u8 at) {
-  T(173);
-  Z(0) = x;
-  Z(1) = at;
-  u8 tiles = (u8)(kind << 2), high = 0x20;
-  if (Z(6) >= 0xd0) high = 0x24, T(2);
-  else T(1);
-  Z(3) = high;
-  u8 row = Z(2) + 0x20;
-  int sum = (u8)(row << 2) + (u8)((Z(6) & 0xf) << 1);
-  Z(4) = (u8)sum;
-  Z(5) = (row >> 6) + (sum >> 8) + high;
+/* Four tiles to where (5) and (4) say. */
+void upload_tiles(G *g, u8 tiles, u8 at) {
+  T(94);
   R(UPLOAD1 + 2 + at) = table(g, 0x8a39, tiles);
   R(UPLOAD1 + 3 + at) = table(g, 0x8a3a, tiles);
   R(UPLOAD1 + 7 + at) = table(g, 0x8a3b, tiles);
@@ -512,6 +502,22 @@ void upload_block(G *g, u8 kind, u8 x, u8 at) {
   R(UPLOAD1 + 1 + at) = 2;
   R(UPLOAD1 + 6 + at) = 2;
   R(UPLOAD1 + 9 + at) = 0;
+}
+/* The tiles of one block, at "at", for the block at (6),(2). */
+void upload_block(G *g, u8 kind, u8 x, u8 at) {
+  T(21);
+  Z(0) = x;
+  Z(1) = at;
+  u8 high = 0x20;
+  if (Z(6) >= 0xd0) high = 0x24, T(2);
+  else T(1);
+  T(58);
+  Z(3) = high;
+  u8 row = Z(2) + 0x20;
+  int sum = (u8)(row << 2) + (u8)((Z(6) & 0xf) << 1);
+  Z(4) = (u8)sum;
+  Z(5) = (row >> 6) + (sum >> 8) + high;
+  upload_tiles(g, (u8)(kind << 2), at);
 }
 
 void write_block(G *g, u8 block, u8 x) {

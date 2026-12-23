@@ -28,6 +28,7 @@ enum {
   OBJ_Y_FORCE = 0x433,
   OBJ_COLLISION = 0x490,
   OBJ_BOX_KIND = 0x499,
+  MISC_BOX_KIND = 0x4a2, /* blocks have none */
   OBJ_BOX = 0x4ac, /* left, top, right, bottom */
 };
 
