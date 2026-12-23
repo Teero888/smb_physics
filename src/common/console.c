@@ -349,58 +349,92 @@ COLD void run_dma(C *c, const smb_rom *rom, uint16_t address) {
   c->bus_ppu = c->bus;
 }
 
-/* Most instructions run with nothing due to happen: "fast" counts their cycles
-   in *n and settles them at the end, or before a register is touched. */
-INLINE void settle(C *c, int *n) {
-  c->cycles += (uint64_t)*n;
-  c->dot += *n * 3;
-  if (UNLIKELY(c->nmi_active))
-    for (int i = 0; i < *n; i++) sample_nmi(c);
-  *n = 0;
+/* The processor while it runs: its registers, with the flags apart. Most
+   instructions run with nothing due to happen: "fast" counts their cycles in n
+   and settles them later, but before a register of the console is touched.
+   "room" is how many cycles there are until something may happen. */
+typedef struct cpu {
+  uint16_t pc;
+  uint8_t a, x, y, sp, bus;
+  uint8_t p;                /* without the three that follow */
+  uint8_t sign, zero, carry; /* bit 7 is N, 0 is Z, 1 is C */
+  bool jammed;
+  int n, room;
+} cpu;
+
+INLINE uint8_t flags(const cpu *r) {
+  return (uint8_t)(r->p | (r->sign & FN) | (r->zero ? 0 : FZ) | r->carry);
+}
+INLINE void set_flags(cpu *r, uint8_t p) {
+  r->p = p & (uint8_t)~(FN | FZ | FC);
+  r->sign = p & FN;
+  r->zero = !(p & FZ);
+  r->carry = p & FC;
+}
+INLINE cpu take(const C *c) {
+  cpu r = {.pc = c->pc, .a = c->a, .x = c->x, .y = c->y, .sp = c->sp, .bus = c->bus, .jammed = c->jammed};
+  set_flags(&r, c->p);
+  return r;
+}
+INLINE void give(C *c, const cpu *r) {
+  c->pc = r->pc, c->a = r->a, c->x = r->x, c->y = r->y, c->sp = r->sp, c->bus = r->bus, c->jammed = r->jammed;
+  c->p = flags(r);
 }
 
-INLINE uint8_t rd(C *c, const smb_rom *rom, const bool fast, int *n, uint16_t address) {
+INLINE void settle(C *c, cpu *r) {
+  c->cycles += (uint64_t)r->n;
+  c->dot += r->n * 3;
+  if (UNLIKELY(c->nmi_active))
+    for (int i = 0; i < r->n; i++) sample_nmi(c);
+  r->n = 0;
+}
+
+INLINE uint8_t rd(C *c, const smb_rom *rom, const bool fast, cpu *r, uint16_t address) {
   uint8_t value;
   if (fast) {
     if (address < 0x2000) value = c->ram[address & 0x7ff];
     else if (address >= 0x8000) value = rom->prg[address & 0x7fff];
     else {
-      settle(c, n);
+      settle(c, r);
+      r->room = 0;
       c->cycles++;
       c->dot += 2;
+      c->bus = r->bus;
       value = read_register(c, rom, address);
-      c->bus = value;
+      r->bus = value;
       c->dot++;
       if (c->nmi_active) sample_nmi(c);
       return value;
     }
-    ++*n;
-    c->bus = value;
+    r->n++;
+    r->bus = value;
     return value;
   }
+  c->bus = r->bus;
   if (UNLIKELY(c->dma)) run_dma(c, rom, address);
   cycle_begin(c, rom);
   value = peek(c, rom, address);
-  c->bus = value;
+  r->bus = value;
   cycle_end(c, rom);
   return value;
 }
 
-INLINE void wr(C *c, const smb_rom *rom, const bool fast, int *n, uint16_t address, uint8_t value) {
+INLINE void wr(C *c, const smb_rom *rom, const bool fast, cpu *r, uint16_t address, uint8_t value) {
+  r->bus = value;
   if (fast) {
-    if (address >= 0x2000 && address < 0x8000) {
-      settle(c, n);
+    if (address < 0x2000) {
+      c->ram[address & 0x7ff] = value;
+    } else if (address < 0x8000) {
+      settle(c, r);
+      r->room = 0;
       c->cycles++;
       c->dot += 2;
       write_register(c, rom, address, value);
-      c->bus = value;
       c->dot++;
       if (c->nmi_active) sample_nmi(c);
       return;
     }
-    if (address < 0x2000) c->ram[address & 0x7ff] = value;
-    c->bus = value;
-    ++*n;
+    r->n++;
     return;
   }
   cycle_begin(c, rom);
@@ -413,106 +447,97 @@ INLINE void wr(C *c, const smb_rom *rom, const bool fast, int *n, uint16_t addre
   } else if (address < 0x8000) {
     write_register(c, rom, address, value);
   }
-  c->bus = value;
   cycle_end(c, rom);
 }
 
 /* ---- processor ---- */
 
-#define RD(address) rd(c, rom, fast, n, (uint16_t)(address))
-#define WR(address, value) wr(c, rom, fast, n, (uint16_t)(address), (uint8_t)(value))
-#define NEXT() RD(c->pc++)
-#define PUSH(value) (WR(0x100 | c->sp, value), c->sp--)
-#define POP() (c->sp++, RD(0x100 | c->sp))
+#define RD(address) rd(c, rom, fast, r, (uint16_t)(address))
+#define WR(address, value) wr(c, rom, fast, r, (uint16_t)(address), (uint8_t)(value))
+#define NEXT() RD(r->pc++)
+#define PUSH(value) (WR(0x100 | r->sp, value), r->sp--)
+#define POP() (r->sp++, RD(0x100 | r->sp))
 
-INLINE uint8_t nz(C *c, uint8_t value) {
-  c->p = (uint8_t)((c->p & ~(FN | FZ)) | (value & FN) | (value ? 0 : FZ));
-  return value;
+INLINE uint8_t nz(cpu *r, uint8_t value) { return r->sign = r->zero = value; }
+
+INLINE void add(cpu *r, uint8_t value) {
+  unsigned sum = r->a + value + r->carry;
+  r->p = (uint8_t)((r->p & ~FV) | ((~(r->a ^ value) & (r->a ^ sum) & 0x80) >> 1));
+  r->carry = sum > 0xff;
+  r->a = nz(r, (uint8_t)sum);
 }
 
-INLINE void set_flag(C *c, uint8_t flag, bool on) {
-  c->p = (uint8_t)(on ? c->p | flag : c->p & ~flag);
+INLINE void compare(cpu *r, uint8_t a, uint8_t value) {
+  r->carry = a >= value;
+  nz(r, (uint8_t)(a - value));
 }
 
-INLINE void add(C *c, uint8_t value) {
-  unsigned sum = c->a + value + (c->p & FC);
-  set_flag(c, FV, ~(c->a ^ value) & (c->a ^ sum) & 0x80);
-  set_flag(c, FC, sum > 0xff);
-  c->a = nz(c, (uint8_t)sum);
+INLINE uint8_t asl(cpu *r, uint8_t v) { return r->carry = v >> 7, nz(r, (uint8_t)(v << 1)); }
+INLINE uint8_t lsr(cpu *r, uint8_t v) { return r->carry = v & 1, nz(r, v >> 1); }
+INLINE uint8_t rol(cpu *r, uint8_t v) {
+  uint8_t in = r->carry;
+  return r->carry = v >> 7, nz(r, (uint8_t)(v << 1 | in));
 }
-
-INLINE void compare(C *c, uint8_t a, uint8_t value) {
-  set_flag(c, FC, a >= value);
-  nz(c, (uint8_t)(a - value));
-}
-
-INLINE uint8_t asl(C *c, uint8_t v) { return set_flag(c, FC, v & 0x80), nz(c, (uint8_t)(v << 1)); }
-INLINE uint8_t lsr(C *c, uint8_t v) { return set_flag(c, FC, v & 1), nz(c, v >> 1); }
-INLINE uint8_t rol(C *c, uint8_t v) {
-  uint8_t in = c->p & FC;
-  return set_flag(c, FC, v & 0x80), nz(c, (uint8_t)(v << 1 | in));
-}
-INLINE uint8_t ror(C *c, uint8_t v) {
-  uint8_t in = c->p & FC;
-  return set_flag(c, FC, v & 1), nz(c, (uint8_t)(v >> 1 | in << 7));
+INLINE uint8_t ror(cpu *r, uint8_t v) {
+  uint8_t in = r->carry;
+  return r->carry = v & 1, nz(r, (uint8_t)(v >> 1 | in << 7));
 }
 
 /* Addressing. "stores" also covers read-modify-write: those always spend the
    cycle that fixes the address up, reads only when it crosses a page. */
-INLINE uint16_t at_zero_x(C *c, const smb_rom *rom, const bool fast, int *n, uint8_t index) {
+INLINE uint16_t at_zero_x(C *c, const smb_rom *rom, const bool fast, cpu *r, uint8_t index) {
   uint8_t base = NEXT();
   RD(base);
   return (uint8_t)(base + index);
 }
-INLINE uint16_t at_absolute(C *c, const smb_rom *rom, const bool fast, int *n) {
+INLINE uint16_t at_absolute(C *c, const smb_rom *rom, const bool fast, cpu *r) {
   uint8_t low = NEXT();
   return (uint16_t)(NEXT() << 8 | low);
 }
-INLINE uint16_t indexed(C *c, const smb_rom *rom, const bool fast, int *n, uint16_t base, uint8_t index, bool stores) {
+INLINE uint16_t indexed(C *c, const smb_rom *rom, const bool fast, cpu *r, uint16_t base, uint8_t index, bool stores) {
   uint16_t address = (uint16_t)(base + index);
   uint16_t wrong = (uint16_t)((base & 0xff00) | (address & 0xff));
   if (stores || wrong != address) RD(wrong);
   return address;
 }
-INLINE uint16_t pointer(C *c, const smb_rom *rom, const bool fast, int *n, uint8_t zero) {
+INLINE uint16_t pointer(C *c, const smb_rom *rom, const bool fast, cpu *r, uint8_t zero) {
   uint8_t low = RD(zero);
   return (uint16_t)(RD((uint8_t)(zero + 1)) << 8 | low);
 }
-INLINE uint16_t at_pointer_x(C *c, const smb_rom *rom, const bool fast, int *n) {
+INLINE uint16_t at_pointer_x(C *c, const smb_rom *rom, const bool fast, cpu *r) {
   uint8_t zero = NEXT();
   RD(zero);
-  return pointer(c, rom, fast, n, (uint8_t)(zero + c->x));
+  return pointer(c, rom, fast, r, (uint8_t)(zero + r->x));
 }
-INLINE uint16_t at_pointer_y(C *c, const smb_rom *rom, const bool fast, int *n, bool stores) {
-  uint16_t base = pointer(c, rom, fast, n, NEXT());
-  return indexed(c, rom, fast, n, base, c->y, stores);
+INLINE uint16_t at_pointer_y(C *c, const smb_rom *rom, const bool fast, cpu *r, bool stores) {
+  uint16_t base = pointer(c, rom, fast, r, NEXT());
+  return indexed(c, rom, fast, r, base, r->y, stores);
 }
 
-INLINE void branch(C *c, const smb_rom *rom, const bool fast, int *n, bool taken) {
+INLINE void branch(C *c, const smb_rom *rom, const bool fast, cpu *r, bool taken) {
   int8_t offset = (int8_t)NEXT();
   if (!taken) return;
-  RD(c->pc);
-  uint16_t target = (uint16_t)(c->pc + offset);
-  if ((target ^ c->pc) & 0xff00) RD((c->pc & 0xff00) | (target & 0xff));
-  c->pc = target;
+  RD(r->pc);
+  uint16_t target = (uint16_t)(r->pc + offset);
+  if ((target ^ r->pc) & 0xff00) RD((r->pc & 0xff00) | (target & 0xff));
+  r->pc = target;
 }
 
-COLD void interrupt(C *c, const smb_rom *rom) {
+INLINE void interrupt(C *c, const smb_rom *rom, cpu *r) {
   const bool fast = false;
-  int *n = NULL;
-  RD(c->pc);
-  RD(c->pc);
-  PUSH(c->pc >> 8);
-  PUSH(c->pc);
+  RD(r->pc);
+  RD(r->pc);
+  PUSH(r->pc >> 8);
+  PUSH(r->pc);
   c->nmi_need = false;
-  PUSH(c->p | FU);
-  c->p |= FI;
+  PUSH(flags(r) | FU);
+  r->p |= FI;
   uint8_t low = RD(0xfffa);
-  c->pc = (uint16_t)(RD(0xfffb) << 8 | low);
+  r->pc = (uint16_t)(RD(0xfffb) << 8 | low);
 }
 
 /* The stores that mix the address into the value. */
-INLINE void store_masked(C *c, const smb_rom *rom, const bool fast, int *n, uint16_t base, uint8_t index, uint8_t value) {
+INLINE void store_masked(C *c, const smb_rom *rom, const bool fast, cpu *r, uint16_t base, uint8_t index, uint8_t value) {
   uint16_t address = (uint16_t)(base + index);
   bool crossed = (address ^ base) & 0xff00;
   RD((base & 0xff00) | (address & 0xff));
@@ -522,16 +547,16 @@ INLINE void store_masked(C *c, const smb_rom *rom, const bool fast, int *n, uint
 }
 
 #define ZP NEXT()
-#define ZPX at_zero_x(c, rom, fast, n, c->x)
-#define ZPY at_zero_x(c, rom, fast, n, c->y)
-#define AB at_absolute(c, rom, fast, n)
-#define ABX indexed(c, rom, fast, n, at_absolute(c, rom, fast, n), c->x, false)
-#define ABY indexed(c, rom, fast, n, at_absolute(c, rom, fast, n), c->y, false)
-#define ABXW indexed(c, rom, fast, n, at_absolute(c, rom, fast, n), c->x, true)
-#define ABYW indexed(c, rom, fast, n, at_absolute(c, rom, fast, n), c->y, true)
-#define IX at_pointer_x(c, rom, fast, n)
-#define IY at_pointer_y(c, rom, fast, n, false)
-#define IYW at_pointer_y(c, rom, fast, n, true)
+#define ZPX at_zero_x(c, rom, fast, r, r->x)
+#define ZPY at_zero_x(c, rom, fast, r, r->y)
+#define AB at_absolute(c, rom, fast, r)
+#define ABX indexed(c, rom, fast, r, at_absolute(c, rom, fast, r), r->x, false)
+#define ABY indexed(c, rom, fast, r, at_absolute(c, rom, fast, r), r->y, false)
+#define ABXW indexed(c, rom, fast, r, at_absolute(c, rom, fast, r), r->x, true)
+#define ABYW indexed(c, rom, fast, r, at_absolute(c, rom, fast, r), r->y, true)
+#define IX at_pointer_x(c, rom, fast, r)
+#define IY at_pointer_y(c, rom, fast, r, false)
+#define IYW at_pointer_y(c, rom, fast, r, true)
 
 #define LOADS(op, zp, zpx, ab, abx, aby, ix, iy, imm)                                                                  \
   case imm: { uint8_t v = NEXT(); op; } break;                                                                         \
@@ -549,96 +574,98 @@ INLINE void store_masked(C *c, const smb_rom *rom, const bool fast, int *n, uint
 #define MODIFIES_ALL(op, zp, zpx, ab, abx, aby, ix, iy)                                                                \
   MODIFIES(op, zp, zpx, ab, abx) case aby: MODIFY(ABYW, op) case ix: MODIFY(IX, op) case iy: MODIFY(IYW, op)
 
-INLINE void execute(C *c, const smb_rom *rom, const bool fast, int *n) {
+INLINE void execute(C *c, const smb_rom *rom, const bool fast, cpu *r) {
   uint8_t op = NEXT();
   switch (op) {
-  LOADS(c->a = nz(c, v), 0xa5, 0xb5, 0xad, 0xbd, 0xb9, 0xa1, 0xb1, 0xa9)
-  LOADS(add(c, v), 0x65, 0x75, 0x6d, 0x7d, 0x79, 0x61, 0x71, 0x69)
-  LOADS(add(c, (uint8_t)~v), 0xe5, 0xf5, 0xed, 0xfd, 0xf9, 0xe1, 0xf1, 0xe9)
-  LOADS(compare(c, c->a, v), 0xc5, 0xd5, 0xcd, 0xdd, 0xd9, 0xc1, 0xd1, 0xc9)
-  LOADS(c->a = nz(c, c->a & v), 0x25, 0x35, 0x2d, 0x3d, 0x39, 0x21, 0x31, 0x29)
-  LOADS(c->a = nz(c, c->a | v), 0x05, 0x15, 0x0d, 0x1d, 0x19, 0x01, 0x11, 0x09)
-  LOADS(c->a = nz(c, c->a ^ v), 0x45, 0x55, 0x4d, 0x5d, 0x59, 0x41, 0x51, 0x49)
-  case 0xa2: c->x = nz(c, NEXT()); break;
-  case 0xa6: c->x = nz(c, RD(ZP)); break;
-  case 0xb6: c->x = nz(c, RD(ZPY)); break;
-  case 0xae: c->x = nz(c, RD(AB)); break;
-  case 0xbe: c->x = nz(c, RD(ABY)); break;
-  case 0xa0: c->y = nz(c, NEXT()); break;
-  case 0xa4: c->y = nz(c, RD(ZP)); break;
-  case 0xb4: c->y = nz(c, RD(ZPX)); break;
-  case 0xac: c->y = nz(c, RD(AB)); break;
-  case 0xbc: c->y = nz(c, RD(ABX)); break;
-  case 0xe0: compare(c, c->x, NEXT()); break;
-  case 0xe4: compare(c, c->x, RD(ZP)); break;
-  case 0xec: compare(c, c->x, RD(AB)); break;
-  case 0xc0: compare(c, c->y, NEXT()); break;
-  case 0xc4: compare(c, c->y, RD(ZP)); break;
-  case 0xcc: compare(c, c->y, RD(AB)); break;
+  LOADS(r->a = nz(r, v), 0xa5, 0xb5, 0xad, 0xbd, 0xb9, 0xa1, 0xb1, 0xa9)
+  LOADS(add(r, v), 0x65, 0x75, 0x6d, 0x7d, 0x79, 0x61, 0x71, 0x69)
+  LOADS(add(r, (uint8_t)~v), 0xe5, 0xf5, 0xed, 0xfd, 0xf9, 0xe1, 0xf1, 0xe9)
+  LOADS(compare(r, r->a, v), 0xc5, 0xd5, 0xcd, 0xdd, 0xd9, 0xc1, 0xd1, 0xc9)
+  LOADS(r->a = nz(r, r->a & v), 0x25, 0x35, 0x2d, 0x3d, 0x39, 0x21, 0x31, 0x29)
+  LOADS(r->a = nz(r, r->a | v), 0x05, 0x15, 0x0d, 0x1d, 0x19, 0x01, 0x11, 0x09)
+  LOADS(r->a = nz(r, r->a ^ v), 0x45, 0x55, 0x4d, 0x5d, 0x59, 0x41, 0x51, 0x49)
+  case 0xa2: r->x = nz(r, NEXT()); break;
+  case 0xa6: r->x = nz(r, RD(ZP)); break;
+  case 0xb6: r->x = nz(r, RD(ZPY)); break;
+  case 0xae: r->x = nz(r, RD(AB)); break;
+  case 0xbe: r->x = nz(r, RD(ABY)); break;
+  case 0xa0: r->y = nz(r, NEXT()); break;
+  case 0xa4: r->y = nz(r, RD(ZP)); break;
+  case 0xb4: r->y = nz(r, RD(ZPX)); break;
+  case 0xac: r->y = nz(r, RD(AB)); break;
+  case 0xbc: r->y = nz(r, RD(ABX)); break;
+  case 0xe0: compare(r, r->x, NEXT()); break;
+  case 0xe4: compare(r, r->x, RD(ZP)); break;
+  case 0xec: compare(r, r->x, RD(AB)); break;
+  case 0xc0: compare(r, r->y, NEXT()); break;
+  case 0xc4: compare(r, r->y, RD(ZP)); break;
+  case 0xcc: compare(r, r->y, RD(AB)); break;
   case 0x24: case 0x2c: {
     uint8_t v = RD(op == 0x24 ? ZP : AB);
-    c->p = (uint8_t)((c->p & ~(FN | FV | FZ)) | (v & (FN | FV)) | (v & c->a ? 0 : FZ));
+    r->p = (uint8_t)((r->p & ~FV) | (v & FV));
+    r->sign = v;
+    r->zero = v & r->a;
   } break;
 
-  case 0x85: { uint16_t at = ZP; WR(at, c->a); } break;
-  case 0x95: { uint16_t at = ZPX; WR(at, c->a); } break;
-  case 0x8d: { uint16_t at = AB; WR(at, c->a); } break;
-  case 0x9d: { uint16_t at = ABXW; WR(at, c->a); } break;
-  case 0x99: { uint16_t at = ABYW; WR(at, c->a); } break;
-  case 0x81: { uint16_t at = IX; WR(at, c->a); } break;
-  case 0x91: { uint16_t at = IYW; WR(at, c->a); } break;
-  case 0x86: { uint16_t at = ZP; WR(at, c->x); } break;
-  case 0x96: { uint16_t at = ZPY; WR(at, c->x); } break;
-  case 0x8e: { uint16_t at = AB; WR(at, c->x); } break;
-  case 0x84: { uint16_t at = ZP; WR(at, c->y); } break;
-  case 0x94: { uint16_t at = ZPX; WR(at, c->y); } break;
-  case 0x8c: { uint16_t at = AB; WR(at, c->y); } break;
+  case 0x85: { uint16_t at = ZP; WR(at, r->a); } break;
+  case 0x95: { uint16_t at = ZPX; WR(at, r->a); } break;
+  case 0x8d: { uint16_t at = AB; WR(at, r->a); } break;
+  case 0x9d: { uint16_t at = ABXW; WR(at, r->a); } break;
+  case 0x99: { uint16_t at = ABYW; WR(at, r->a); } break;
+  case 0x81: { uint16_t at = IX; WR(at, r->a); } break;
+  case 0x91: { uint16_t at = IYW; WR(at, r->a); } break;
+  case 0x86: { uint16_t at = ZP; WR(at, r->x); } break;
+  case 0x96: { uint16_t at = ZPY; WR(at, r->x); } break;
+  case 0x8e: { uint16_t at = AB; WR(at, r->x); } break;
+  case 0x84: { uint16_t at = ZP; WR(at, r->y); } break;
+  case 0x94: { uint16_t at = ZPX; WR(at, r->y); } break;
+  case 0x8c: { uint16_t at = AB; WR(at, r->y); } break;
 
-  MODIFIES(v = asl(c, v), 0x06, 0x16, 0x0e, 0x1e)
-  MODIFIES(v = lsr(c, v), 0x46, 0x56, 0x4e, 0x5e)
-  MODIFIES(v = rol(c, v), 0x26, 0x36, 0x2e, 0x3e)
-  MODIFIES(v = ror(c, v), 0x66, 0x76, 0x6e, 0x7e)
-  MODIFIES(v = nz(c, (uint8_t)(v + 1)), 0xe6, 0xf6, 0xee, 0xfe)
-  MODIFIES(v = nz(c, (uint8_t)(v - 1)), 0xc6, 0xd6, 0xce, 0xde)
-  case 0x0a: RD(c->pc); c->a = asl(c, c->a); break;
-  case 0x4a: RD(c->pc); c->a = lsr(c, c->a); break;
-  case 0x2a: RD(c->pc); c->a = rol(c, c->a); break;
-  case 0x6a: RD(c->pc); c->a = ror(c, c->a); break;
+  MODIFIES(v = asl(r, v), 0x06, 0x16, 0x0e, 0x1e)
+  MODIFIES(v = lsr(r, v), 0x46, 0x56, 0x4e, 0x5e)
+  MODIFIES(v = rol(r, v), 0x26, 0x36, 0x2e, 0x3e)
+  MODIFIES(v = ror(r, v), 0x66, 0x76, 0x6e, 0x7e)
+  MODIFIES(v = nz(r, (uint8_t)(v + 1)), 0xe6, 0xf6, 0xee, 0xfe)
+  MODIFIES(v = nz(r, (uint8_t)(v - 1)), 0xc6, 0xd6, 0xce, 0xde)
+  case 0x0a: RD(r->pc); r->a = asl(r, r->a); break;
+  case 0x4a: RD(r->pc); r->a = lsr(r, r->a); break;
+  case 0x2a: RD(r->pc); r->a = rol(r, r->a); break;
+  case 0x6a: RD(r->pc); r->a = ror(r, r->a); break;
 
-  case 0xaa: RD(c->pc); c->x = nz(c, c->a); break;
-  case 0xa8: RD(c->pc); c->y = nz(c, c->a); break;
-  case 0x8a: RD(c->pc); c->a = nz(c, c->x); break;
-  case 0x98: RD(c->pc); c->a = nz(c, c->y); break;
-  case 0xba: RD(c->pc); c->x = nz(c, c->sp); break;
-  case 0x9a: RD(c->pc); c->sp = c->x; break;
-  case 0xe8: RD(c->pc); c->x = nz(c, (uint8_t)(c->x + 1)); break;
-  case 0xc8: RD(c->pc); c->y = nz(c, (uint8_t)(c->y + 1)); break;
-  case 0xca: RD(c->pc); c->x = nz(c, (uint8_t)(c->x - 1)); break;
-  case 0x88: RD(c->pc); c->y = nz(c, (uint8_t)(c->y - 1)); break;
-  case 0x18: RD(c->pc); c->p &= (uint8_t)~FC; break;
-  case 0x38: RD(c->pc); c->p |= FC; break;
-  case 0x58: RD(c->pc); c->p &= (uint8_t)~FI; c->missing |= SMB_MISSING_IRQ; break;
-  case 0x78: RD(c->pc); c->p |= FI; break;
-  case 0xb8: RD(c->pc); c->p &= (uint8_t)~FV; break;
-  case 0xd8: RD(c->pc); c->p &= (uint8_t)~FD; break;
-  case 0xf8: RD(c->pc); c->p |= FD; break;
+  case 0xaa: RD(r->pc); r->x = nz(r, r->a); break;
+  case 0xa8: RD(r->pc); r->y = nz(r, r->a); break;
+  case 0x8a: RD(r->pc); r->a = nz(r, r->x); break;
+  case 0x98: RD(r->pc); r->a = nz(r, r->y); break;
+  case 0xba: RD(r->pc); r->x = nz(r, r->sp); break;
+  case 0x9a: RD(r->pc); r->sp = r->x; break;
+  case 0xe8: RD(r->pc); r->x = nz(r, (uint8_t)(r->x + 1)); break;
+  case 0xc8: RD(r->pc); r->y = nz(r, (uint8_t)(r->y + 1)); break;
+  case 0xca: RD(r->pc); r->x = nz(r, (uint8_t)(r->x - 1)); break;
+  case 0x88: RD(r->pc); r->y = nz(r, (uint8_t)(r->y - 1)); break;
+  case 0x18: RD(r->pc); r->carry = 0; break;
+  case 0x38: RD(r->pc); r->carry = 1; break;
+  case 0x58: RD(r->pc); r->p &= (uint8_t)~FI; c->missing |= SMB_MISSING_IRQ; break;
+  case 0x78: RD(r->pc); r->p |= FI; break;
+  case 0xb8: RD(r->pc); r->p &= (uint8_t)~FV; break;
+  case 0xd8: RD(r->pc); r->p &= (uint8_t)~FD; break;
+  case 0xf8: RD(r->pc); r->p |= FD; break;
 
-  case 0x10: branch(c, rom, fast, n, !(c->p & FN)); break;
-  case 0x30: branch(c, rom, fast, n, c->p & FN); break;
-  case 0x50: branch(c, rom, fast, n, !(c->p & FV)); break;
-  case 0x70: branch(c, rom, fast, n, c->p & FV); break;
-  case 0x90: branch(c, rom, fast, n, !(c->p & FC)); break;
-  case 0xb0: branch(c, rom, fast, n, c->p & FC); break;
-  case 0xd0: branch(c, rom, fast, n, !(c->p & FZ)); break;
-  case 0xf0: branch(c, rom, fast, n, c->p & FZ); break;
+  case 0x10: branch(c, rom, fast, r, !(r->sign & FN)); break;
+  case 0x30: branch(c, rom, fast, r, r->sign & FN); break;
+  case 0x50: branch(c, rom, fast, r, !(r->p & FV)); break;
+  case 0x70: branch(c, rom, fast, r, r->p & FV); break;
+  case 0x90: branch(c, rom, fast, r, !r->carry); break;
+  case 0xb0: branch(c, rom, fast, r, r->carry); break;
+  case 0xd0: branch(c, rom, fast, r, r->zero); break;
+  case 0xf0: branch(c, rom, fast, r, !r->zero); break;
 
   case 0x4c: {
-    uint16_t from = (uint16_t)(c->pc - 1);
-    c->pc = AB;
+    uint16_t from = (uint16_t)(r->pc - 1);
+    r->pc = AB;
     /* The game waits for the next frame in an instruction that jumps to
        itself: go to the last round of it before anything happens. */
-    if (c->pc == from && !c->nmi_active) {
-      if (fast) settle(c, n);
+    if (r->pc == from && !c->nmi_active) {
+      if (fast) settle(c, r), r->room = 0;
       int32_t rounds = (c->next - c->dot) / 9 - 1;
       if (rounds > 0) c->dot += rounds * 9, c->cycles += (uint64_t)(rounds * 3);
     }
@@ -646,132 +673,143 @@ INLINE void execute(C *c, const smb_rom *rom, const bool fast, int *n) {
   case 0x6c: {
     uint16_t at = AB;
     uint8_t low = RD(at);
-    c->pc = (uint16_t)(RD((at & 0xff00) | ((at + 1) & 0xff)) << 8 | low);
+    r->pc = (uint16_t)(RD((at & 0xff00) | ((at + 1) & 0xff)) << 8 | low);
   } break;
   case 0x20: {
     uint8_t low = NEXT();
-    RD(0x100 | c->sp);
-    PUSH(c->pc >> 8);
-    PUSH(c->pc);
-    c->pc = (uint16_t)(NEXT() << 8 | low);
+    RD(0x100 | r->sp);
+    PUSH(r->pc >> 8);
+    PUSH(r->pc);
+    uint8_t high = NEXT();
+    r->pc = (uint16_t)(high << 8 | low);
   } break;
   case 0x60: {
-    RD(c->pc);
-    RD(0x100 | c->sp);
+    RD(r->pc);
+    RD(0x100 | r->sp);
     uint8_t low = POP();
-    c->pc = (uint16_t)(POP() << 8 | low);
-    RD(c->pc);
-    c->pc++;
+    r->pc = (uint16_t)(POP() << 8 | low);
+    RD(r->pc);
+    r->pc++;
   } break;
   case 0x40: {
-    RD(c->pc);
-    RD(0x100 | c->sp);
-    c->p = POP() & (uint8_t)~(FB | FU);
+    RD(r->pc);
+    RD(0x100 | r->sp);
+    set_flags(r, POP() & (uint8_t)~(FB | FU));
     uint8_t low = POP();
-    c->pc = (uint16_t)(POP() << 8 | low);
-    if (!(c->p & FI)) c->missing |= SMB_MISSING_IRQ;
+    r->pc = (uint16_t)(POP() << 8 | low);
+    if (!(r->p & FI)) c->missing |= SMB_MISSING_IRQ;
   } break;
   case 0x00: {
-    RD(c->pc);
-    c->pc++;
-    PUSH(c->pc >> 8);
-    PUSH(c->pc);
+    RD(r->pc);
+    r->pc++;
+    PUSH(r->pc >> 8);
+    PUSH(r->pc);
     bool nmi = c->nmi_need;
     c->nmi_need = false;
-    PUSH(c->p | FB | FU);
-    c->p |= FI;
+    PUSH(flags(r) | FB | FU);
+    r->p |= FI;
     uint16_t vector = nmi ? 0xfffa : 0xfffe;
     uint8_t low = RD(vector);
-    c->pc = (uint16_t)(RD(vector + 1) << 8 | low);
+    r->pc = (uint16_t)(RD(vector + 1) << 8 | low);
     c->nmi_ready = false;
   } break;
-  case 0x48: RD(c->pc); PUSH(c->a); break;
-  case 0x08: RD(c->pc); PUSH(c->p | FB | FU); break;
-  case 0x68: RD(c->pc); RD(0x100 | c->sp); c->a = nz(c, POP()); break;
+  case 0x48: RD(r->pc); PUSH(r->a); break;
+  case 0x08: RD(r->pc); PUSH(flags(r) | FB | FU); break;
+  case 0x68: RD(r->pc); RD(0x100 | r->sp); r->a = nz(r, POP()); break;
   case 0x28:
-    RD(c->pc);
-    RD(0x100 | c->sp);
-    c->p = POP() & (uint8_t)~(FB | FU);
-    if (!(c->p & FI)) c->missing |= SMB_MISSING_IRQ;
+    RD(r->pc);
+    RD(0x100 | r->sp);
+    set_flags(r, POP() & (uint8_t)~(FB | FU));
+    if (!(r->p & FI)) c->missing |= SMB_MISSING_IRQ;
     break;
 
   /* The instructions the processor has without meaning to. */
-  case 0xea: case 0x1a: case 0x3a: case 0x5a: case 0x7a: case 0xda: case 0xfa: RD(c->pc); break;
+  case 0xea: case 0x1a: case 0x3a: case 0x5a: case 0x7a: case 0xda: case 0xfa: RD(r->pc); break;
   case 0x80: case 0x82: case 0x89: case 0xc2: case 0xe2: NEXT(); break;
   case 0x04: case 0x44: case 0x64: RD(ZP); break;
   case 0x14: case 0x34: case 0x54: case 0x74: case 0xd4: case 0xf4: RD(ZPX); break;
   case 0x0c: RD(AB); break;
   case 0x1c: case 0x3c: case 0x5c: case 0x7c: case 0xdc: case 0xfc: RD(ABX); break;
-  MODIFIES_ALL(v = asl(c, v); c->a = nz(c, c->a | v), 0x07, 0x17, 0x0f, 0x1f, 0x1b, 0x03, 0x13)
-  MODIFIES_ALL(v = rol(c, v); c->a = nz(c, c->a & v), 0x27, 0x37, 0x2f, 0x3f, 0x3b, 0x23, 0x33)
-  MODIFIES_ALL(v = lsr(c, v); c->a = nz(c, c->a ^ v), 0x47, 0x57, 0x4f, 0x5f, 0x5b, 0x43, 0x53)
-  MODIFIES_ALL(v = ror(c, v); add(c, v), 0x67, 0x77, 0x6f, 0x7f, 0x7b, 0x63, 0x73)
-  MODIFIES_ALL(v--; compare(c, c->a, v), 0xc7, 0xd7, 0xcf, 0xdf, 0xdb, 0xc3, 0xd3)
-  MODIFIES_ALL(v++; add(c, (uint8_t)~v), 0xe7, 0xf7, 0xef, 0xff, 0xfb, 0xe3, 0xf3)
-  case 0xeb: add(c, (uint8_t)~NEXT()); break;
-  case 0xa7: c->a = c->x = nz(c, RD(ZP)); break;
-  case 0xb7: c->a = c->x = nz(c, RD(ZPY)); break;
-  case 0xaf: c->a = c->x = nz(c, RD(AB)); break;
-  case 0xbf: c->a = c->x = nz(c, RD(ABY)); break;
-  case 0xa3: c->a = c->x = nz(c, RD(IX)); break;
-  case 0xb3: c->a = c->x = nz(c, RD(IY)); break;
-  case 0xab: c->a = c->x = nz(c, NEXT()); break;
-  case 0x87: { uint16_t at = ZP; WR(at, c->a & c->x); } break;
-  case 0x97: { uint16_t at = ZPY; WR(at, c->a & c->x); } break;
-  case 0x8f: { uint16_t at = AB; WR(at, c->a & c->x); } break;
-  case 0x83: { uint16_t at = IX; WR(at, c->a & c->x); } break;
-  case 0x0b: case 0x2b: c->a = nz(c, c->a & NEXT()); set_flag(c, FC, c->p & FN); break;
-  case 0x4b: c->a = lsr(c, c->a & NEXT()); break;
+  MODIFIES_ALL(v = asl(r, v); r->a = nz(r, r->a | v), 0x07, 0x17, 0x0f, 0x1f, 0x1b, 0x03, 0x13)
+  MODIFIES_ALL(v = rol(r, v); r->a = nz(r, r->a & v), 0x27, 0x37, 0x2f, 0x3f, 0x3b, 0x23, 0x33)
+  MODIFIES_ALL(v = lsr(r, v); r->a = nz(r, r->a ^ v), 0x47, 0x57, 0x4f, 0x5f, 0x5b, 0x43, 0x53)
+  MODIFIES_ALL(v = ror(r, v); add(r, v), 0x67, 0x77, 0x6f, 0x7f, 0x7b, 0x63, 0x73)
+  MODIFIES_ALL(v--; compare(r, r->a, v), 0xc7, 0xd7, 0xcf, 0xdf, 0xdb, 0xc3, 0xd3)
+  MODIFIES_ALL(v++; add(r, (uint8_t)~v), 0xe7, 0xf7, 0xef, 0xff, 0xfb, 0xe3, 0xf3)
+  case 0xeb: add(r, (uint8_t)~NEXT()); break;
+  case 0xa7: r->a = r->x = nz(r, RD(ZP)); break;
+  case 0xb7: r->a = r->x = nz(r, RD(ZPY)); break;
+  case 0xaf: r->a = r->x = nz(r, RD(AB)); break;
+  case 0xbf: r->a = r->x = nz(r, RD(ABY)); break;
+  case 0xa3: r->a = r->x = nz(r, RD(IX)); break;
+  case 0xb3: r->a = r->x = nz(r, RD(IY)); break;
+  case 0xab: r->a = r->x = nz(r, NEXT()); break;
+  case 0x87: { uint16_t at = ZP; WR(at, r->a & r->x); } break;
+  case 0x97: { uint16_t at = ZPY; WR(at, r->a & r->x); } break;
+  case 0x8f: { uint16_t at = AB; WR(at, r->a & r->x); } break;
+  case 0x83: { uint16_t at = IX; WR(at, r->a & r->x); } break;
+  case 0x0b: case 0x2b: r->a = nz(r, r->a & NEXT()); r->carry = r->sign >> 7; break;
+  case 0x4b: r->a = lsr(r, r->a & NEXT()); break;
   case 0x6b: {
-    uint8_t v = c->a & NEXT();
-    c->a = nz(c, (uint8_t)(v >> 1 | (c->p & FC) << 7));
-    set_flag(c, FC, c->a & 0x40);
-    set_flag(c, FV, (c->a >> 6 ^ c->a >> 5) & 1);
+    uint8_t v = r->a & NEXT();
+    r->a = nz(r, (uint8_t)(v >> 1 | r->carry << 7));
+    r->carry = r->a >> 6 & 1;
+    r->p = (uint8_t)((r->p & ~FV) | ((r->a >> 6 ^ r->a >> 5) & 1 ? FV : 0));
   } break;
   case 0xcb: {
-    uint8_t v = NEXT(), both = c->a & c->x;
-    compare(c, both, v);
-    c->x = (uint8_t)(both - v);
+    uint8_t v = NEXT(), both = r->a & r->x;
+    compare(r, both, v);
+    r->x = (uint8_t)(both - v);
   } break;
-  case 0x8b: c->a = nz(c, (c->a | 0xee) & c->x & NEXT()); break;
-  case 0xbb: c->a = c->x = c->sp = nz(c, RD(ABY) & c->sp); break;
-  case 0x9c: { uint16_t base = AB; store_masked(c, rom, fast, n, base, c->x, c->y); } break;
-  case 0x9e: { uint16_t base = AB; store_masked(c, rom, fast, n, base, c->y, c->x); } break;
-  case 0x9f: { uint16_t base = AB; store_masked(c, rom, fast, n, base, c->y, c->a & c->x); } break;
-  case 0x9b: { uint16_t base = AB; store_masked(c, rom, fast, n, base, c->y, c->a & c->x); c->sp = c->a & c->x; } break;
-  case 0x93: { uint16_t base = pointer(c, rom, fast, n, NEXT()); store_masked(c, rom, fast, n, base, c->y, c->a & c->x); } break;
+  case 0x8b: r->a = nz(r, (r->a | 0xee) & r->x & NEXT()); break;
+  case 0xbb: r->a = r->x = r->sp = nz(r, RD(ABY) & r->sp); break;
+  case 0x9c: { uint16_t base = AB; store_masked(c, rom, fast, r, base, r->x, r->y); } break;
+  case 0x9e: { uint16_t base = AB; store_masked(c, rom, fast, r, base, r->y, r->x); } break;
+  case 0x9f: { uint16_t base = AB; store_masked(c, rom, fast, r, base, r->y, r->a & r->x); } break;
+  case 0x9b: { uint16_t base = AB; store_masked(c, rom, fast, r, base, r->y, r->a & r->x); r->sp = r->a & r->x; } break;
+  case 0x93: { uint16_t base = pointer(c, rom, fast, r, NEXT()); store_masked(c, rom, fast, r, base, r->y, r->a & r->x); } break;
   default: /* the rest stop the processor until a reset */
-    c->pc--;
-    c->jammed = true;
+    r->pc--;
+    r->jammed = true;
+    r->room = 0;
     return;
   }
 }
 
-static void step(C *c, const smb_rom *rom) {
-  if (UNLIKELY(c->nmi_ready)) {
-    interrupt(c, rom);
-    return;
-  }
-  int n = 0;
-  if (!c->nmi_active && !c->dma && c->dot + 9 * 3 < c->next) {
-    execute(c, rom, true, &n);
-    settle(c, &n);
-  } else {
-    execute(c, rom, false, &n);
-  }
-}
+/* The longest an instruction can take, and one more. */
+enum { LONGEST = 9 };
 
-void smb_console_step(C *c, const smb_rom *rom) {
+/* One instruction, or the entry into the interrupt that is due. */
+COLD void step(C *c, const smb_rom *rom) {
   if (UNLIKELY(c->jammed)) {
     cycle_begin(c, rom);
     cycle_end(c, rom);
-  } else {
-    step(c, rom);
+    return;
   }
+  cpu r = take(c);
+  if (UNLIKELY(c->nmi_ready)) interrupt(c, rom, &r);
+  else execute(c, rom, false, &r);
+  give(c, &r);
 }
 
+/* Instructions for as long as nothing is due. */
+COLD void run_fast(C *c, const smb_rom *rom) {
+  cpu r = take(c);
+  r.room = (c->next - c->dot - 1) / 3 - LONGEST + 1;
+  while (r.n < r.room) execute(c, rom, true, &r);
+  settle(c, &r);
+  give(c, &r);
+}
+
+INLINE bool is_quiet(const C *c) { return !c->nmi_active && !c->dma && !c->jammed && c->dot + LONGEST * 3 < c->next; }
+
+void smb_console_step(C *c, const smb_rom *rom) { step(c, rom); }
+
 static void run(C *c, const smb_rom *rom, const bool *flag) {
-  while (!*flag) smb_console_step(c, rom);
+  while (!*flag) {
+    if (is_quiet(c)) run_fast(c, rom);
+    else step(c, rom);
+  }
 }
 
 /* ---- for the backends ---- */
@@ -785,13 +823,16 @@ void smb_console_elapse(C *c, const smb_rom *rom, int cycles) {
 }
 
 uint8_t smb_console_read(C *c, const smb_rom *rom, uint16_t address) {
-  int n = 0;
-  return rd(c, rom, false, &n, address);
+  cpu r = take(c);
+  uint8_t value = rd(c, rom, false, &r, address);
+  c->bus = r.bus;
+  return value;
 }
 
 void smb_console_write(C *c, const smb_rom *rom, uint16_t address, uint8_t value) {
-  int n = 0;
-  wr(c, rom, false, &n, address, value);
+  cpu r = take(c);
+  wr(c, rom, false, &r, address, value);
+  c->bus = r.bus;
 }
 
 /* ---- power, reset, ticks ---- */
