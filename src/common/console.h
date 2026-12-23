@@ -32,7 +32,7 @@ void smb_console_tick(smb_world *world, const smb_rom *rom, smb_input input);
 
 /* For a backend's own tick: takes the input; then steps until this flag is
    set; then, for a reset, presses the button and runs to the vertical blank. */
-const bool *smb_console_begin(smb_world *world, smb_input input);
+const bool *smb_console_begin(smb_world *world, const smb_rom *rom, smb_input input);
 void smb_console_end(smb_world *world, const smb_rom *rom, smb_input input);
 
 /* One instruction, or the entry into the interrupt that is due. */
@@ -41,6 +41,9 @@ void smb_console_step(smb_world *world, const smb_rom *rom);
 /* For code that stands in for the processor: cycles that touch no register,
    and one that does. */
 void smb_console_elapse(smb_world *world, const smb_rom *rom, int cycles);
+/* Works out what is only worked out when somebody asks, to compare worlds. */
+void smb_console_catch_up(smb_world *world, const smb_rom *rom);
+
 uint8_t smb_console_read(smb_world *world, const smb_rom *rom, uint16_t address);
 void smb_console_write(smb_world *world, const smb_rom *rom, uint16_t address, uint8_t value);
 

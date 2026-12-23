@@ -1,5 +1,6 @@
 /* The optimized backend is one unit, so that the compiler sees all of it. */
 #include "code.h"
+#include "../common/sound_unit.h"
 
 #include "frame.c"
 #include "sound.c"

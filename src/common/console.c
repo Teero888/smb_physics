@@ -1,4 +1,5 @@
 #include "console.h"
+#include "sound_unit.h"
 
 #include <string.h>
 
@@ -45,25 +46,136 @@ static uint16_t color_address(const C *c) {
   return (uint16_t)(0x23c0 | (c->v & 0xc00) | (c->v >> 4 & 0x38) | (c->v >> 2 & 7));
 }
 
-/* Where the tile row of a line's nth sprite is: the first eight on it count,
-   and tile 0xff is fetched for what is missing. */
-static uint16_t sprite_address(const C *c, int32_t line, int n) {
-  int32_t height = c->control & 0x20 ? 16 : 8, row = 0;
-  uint8_t tile = 0xff;
-  for (int i = 0; i < 256 && line < 240; i += 4) {
-    if (line < c->oam[i] || line >= c->oam[i] + height || n--) continue;
-    row = line - c->oam[i];
-    if (c->oam[i + 2] & 0x80) row = height - 1 - row;
-    tile = c->oam[i + 1];
-    break;
+/* Where a sprite's tile row is. Without one, tile 0xff is fetched. */
+static uint16_t sprite_address(const C *c, int32_t line, const uint8_t *sprite) {
+  bool tall = c->control & 0x20;
+  uint8_t tile = 0xff, row = 0;
+  if (sprite) {
+    tile = sprite[1];
+    row = (uint8_t)(line - sprite[0]);
+    if (sprite[2] & 0x80) row = (uint8_t)((tall ? 15 : 7) - row);
   }
-  if (height == 16) return (uint16_t)(((tile & 1) << 12 | (tile & 0xfe) << 4) + (row >= 8 ? row + 8 : row));
+  if (tall) return (uint16_t)(((tile & 1) << 12 | (tile & 0xfe) << 4) + (row >= 8 ? row + 8 : row));
   return (uint16_t)((tile << 4 | (c->control & 8) << 9) + row);
+}
+
+/* The search for the sprites on a line, through the given dots of it: it
+   clears its list, then reads on odd dots and copies on even ones. */
+static void look(C *c, int32_t line, int32_t from, int32_t to) {
+  int32_t dot = from;
+  for (; dot <= to && dot < 65; dot++) c->copied = c->second[(dot - 1) >> 1] = 0xff;
+  int32_t height = c->control & 0x20 ? 16 : 8;
+  for (; dot <= to; dot++) {
+    if (dot & 1) {
+      if (dot == 65) {
+        c->zero_found = c->in_range = c->all_seen = false;
+        c->found = c->overflow_left = 0;
+        c->sprite_at = c->oam_address >> 2;
+        c->sprite_byte = c->oam_address & 3;
+      }
+      c->copied = c->oam[c->oam_address];
+      continue;
+    }
+    if (dot == 256) {
+      c->zero_visible = c->zero_found;
+      c->sprite_count = (uint8_t)((c->found + 3) >> 2);
+    }
+    bool here = line >= c->copied && line < c->copied + height, full = c->found >= 0x20;
+    bool next = false; /* on to the next sprite */
+    if (c->all_seen) {
+      if (full) c->copied = c->second[c->found & 0x1f];
+      c->sprite_at++;
+    } else {
+      if (here) c->in_range = true;
+      if (!full) {
+        c->second[c->found] = c->copied;
+        if (c->in_range) {
+          if (dot == 66) c->zero_found = true;
+          c->found++;
+          if (++c->sprite_byte == 4) c->sprite_byte = 0, next = true;
+          if (!(c->found & 3)) {
+            c->in_range = false;
+            if (c->sprite_byte && !here) c->sprite_byte = 0;
+          }
+        } else {
+          c->sprite_byte = 0;
+          next = true;
+        }
+      } else {
+        c->copied = c->second[c->found & 0x1f];
+        if (c->in_range) {
+          c->overflow = true;
+          if (++c->sprite_byte == 4) c->sprite_byte = 0, c->sprite_at++;
+          if (!c->overflow_left) c->overflow_left = 3;
+          else if (!--c->overflow_left) c->all_seen = true, c->sprite_byte = 0;
+        } else { /* a fault: it goes on to the next byte as well */
+          c->sprite_byte = (c->sprite_byte + 1) & 3;
+          next = true;
+        }
+      }
+      if (next && !(++c->sprite_at & 0x3f)) c->all_seen = true;
+    }
+    c->sprite_at &= 0x3f;
+    c->oam_address = (uint8_t)(c->sprite_at << 2 | c->sprite_byte);
+  }
+}
+
+/* For the lines that were drawn as a whole: only those that are full matter,
+   and the last one. */
+COLD void look_back(C *c) {
+  int from = c->lines_from, last = c->lines_to - 1;
+  c->lines_to = 0;
+  if (!c->overflow && from < last) {
+    uint8_t count[256 + 16] = {0};
+    int height = c->control & 0x20 ? 16 : 8;
+    for (int i = 0; i < 256; i += 4)
+      for (int row = 0; row < height; row++) count[c->oam[i] + row]++;
+    for (int line = from; line < last && !c->overflow; line++)
+      if (count[line] >= 8) c->oam_address = 0, look(c, line, 1, 256);
+  }
+  c->oam_address = 0;
+  look(c, last, 1, 256);
+  c->oam_address = 0;
+  c->copied = c->second[0];
+  if (c->looked < DOT(last, 340)) c->looked = DOT(last, 340);
+}
+
+/* The next line will show the first sprite, but has not got it yet. */
+static bool zero_coming(const C *c) {
+  int32_t dot = c->looked % SMB_LINE_DOTS;
+  return dot >= 65 && c->looked < DOT(240, 0) && c->seen - (c->looked - dot) < 320;
+}
+
+/* Whether there could be anything new to see of the sprites by now. */
+COLD void find_crowd(C *c) {
+  uint8_t count[256 + 16] = {0};
+  for (int i = 0; i < 256; i += 4)
+    for (int row = 0; row < 16; row++) count[c->oam[i] + row]++;
+  int line = 0;
+  while (line < 240 && count[line] < 8) line++;
+  c->crowded = (uint8_t)(line < 240 ? line + 1 : 255);
+}
+static bool sprites_matter(C *c) {
+  bool settled = c->rendering == c->rendering_last && c->rendering == ((c->mask & 0x18) != 0);
+  if (!settled || c->oam_address) return true;
+  if (!c->hit && (c->dot >= DOT(c->oam[0] + 1, 0) || (c->zero_found && zero_coming(c)) || ((c->sprite_next || c->sprite_now) && c->zero_visible))) return true;
+  if (c->overflow) return false;
+  if (!c->crowded) find_crowd(c);
+  return c->crowded != 255 && c->dot >= DOT(c->crowded - 1, 0);
+}
+
+/* Brings the search to where the picture is. */
+static void look_to(C *c, int32_t now) {
+  if (c->lines_to) look_back(c);
+  int32_t start = now - now % SMB_LINE_DOTS, from = c->looked < start ? start : c->looked;
+  if (c->rendering && now < DOT(240, 0) && from < start + 256 && now > from)
+    look(c, start / SMB_LINE_DOTS, from - start + 1, now - start < 256 ? now - start : 256);
+  if (now > c->looked) c->looked = now;
 }
 
 /* What the picture unit's address lines carry between two lines. */
 static uint16_t idle_address(const C *c) {
-  return (uint16_t)(c->vram[c->v & 0x7ff] << 4 | c->v >> 12 | (c->control & 0x10) << 8);
+  return (uint16_t)((c->tile_address << 4 | c->v >> 12 | (c->control & 0x10) << 8) & 0x3fff);
 }
 
 INLINE void fetch(C *c, const smb_rom *rom, int32_t dot) {
@@ -84,21 +196,26 @@ INLINE void fetch(C *c, const smb_rom *rom, int32_t dot) {
 /* One dot of a line that draws, or of the one before the first (261). */
 static void draw_dot(C *c, const smb_rom *rom, int32_t line, int32_t dot) {
   if (dot == 0) {
+    if (c->lines_to) look_back(c);
+    if (line == 261) {
+      c->sprite_count = 0;
+      if (!c->apart) c->reaching = c->v & 0x3fff;
+    }
     if (line < 240 && c->rendering_last && (line || !c->odd)) c->reaching = idle_address(c);
-    c->sprite_now = line < 240 && c->sprite_next;
-    c->sprite_next = false;
+    c->sprite_now = line < 240 ? c->sprite_next : 0;
+    c->sprite_next = 0;
   } else if (dot <= 256) {
     fetch(c, rom, dot);
     if (c->rendering_last && !(dot & 7)) {
       c->v = next_column(c->v);
       if (dot == 256) c->v = next_row(c->v);
     }
-    if (line == 261 && dot < 9 && c->rendering && c->oam_address >= 8) c->oam[dot - 1] = c->oam[(c->oam_address & 0xf8) + dot - 1];
+    if (line == 261 && dot < 9 && c->rendering && c->oam_address >= 8) c->oam[dot - 1] = c->oam[(c->oam_address & 0xf8) + dot - 1], c->crowded = 0;
     if (line < 240) {
       int32_t column = dot - 1 - c->sprite_x;
-      if (c->sprite_now && !c->hit && column >= 0 && column < 8 && dot != 256 && (c->mask & 0x18) == 0x18 &&
+      if (UNLIKELY(c->sprite_now) && !c->hit && c->zero_visible && c->sprite_count && column >= 0 && column < 8 && dot != 256 && (c->mask & 0x18) == 0x18 &&
           (dot > 8 || (c->mask & 6) == 6)) {
-        bool sprite = (c->sprite_low | c->sprite_high) << column & 0x80;
+        bool sprite = ((c->sprite_low | c->sprite_high) & c->sprite_now) << column & 0x80;
         bool background = (c->shift_low | c->shift_high) << c->fine_x & 0x8000;
         c->hit = sprite && background;
       }
@@ -106,31 +223,45 @@ static void draw_dot(C *c, const smb_rom *rom, int32_t line, int32_t dot) {
       c->shift_high = (uint16_t)(c->shift_high << 1);
     }
   } else if (dot <= 320) {
-    if (dot == 257 && c->rendering_last) c->v = (c->v & ~0x41f) | (c->t & 0x41f);
+    if (dot == 257) {
+      look_to(c, DOT(line, 256));
+      c->sprite_index = 0;
+      if (c->rendering_last) c->v = (c->v & ~0x41f) | (c->t & 0x41f);
+    }
     if (c->rendering) {
       c->oam_address = 0;
       switch ((dot - 257) & 7) {
       case 0: c->reaching = name_address(c); break;
       case 2: c->reaching = color_address(c); break;
-      case 4: c->reaching = sprite_address(c, line, (dot - 257) >> 3) + 8; break;
+      case 4: {
+        const uint8_t *sprite = &c->second[c->sprite_index * 4];
+        if (c->sprite_index >= c->sprite_count || sprite[0] >= 240) sprite = NULL;
+        uint16_t address = sprite_address(c, line, sprite);
+        c->reaching = address + 8;
+        int index = c->sprite_index++;
+        if (index && sprite && line < 240 && !(c->sprite_next == 0xff)) {
+          /* What the first one's place still holds shows where another one is. */
+          int32_t apart = sprite[3] - c->sprite_x;
+          if (apart > -8 && apart < 8) c->sprite_next |= (uint8_t)(apart < 0 ? 0xff << -apart : 0xff >> apart);
+        }
+        if (!index && sprite) {
+          uint8_t low = read_tile(c, rom, address), high = read_tile(c, rom, address + 8);
+          if (sprite[2] & 0x40) {
+            uint8_t l = 0, h = 0;
+            for (int i = 0; i < 8; i++) l |= (uint8_t)((low >> i & 1) << (7 - i)), h |= (uint8_t)((high >> i & 1) << (7 - i));
+            low = l, high = h;
+          }
+          c->sprite_low = low, c->sprite_high = high, c->sprite_x = sprite[3];
+          c->sprite_next = line < 240 ? 0xff : 0;
+        }
+        break;
+      }
       }
       if (line == 261 && dot >= 280 && dot <= 304) c->v = (c->v & ~0x7be0) | (c->t & 0x7be0);
-      int32_t height = c->control & 0x20 ? 16 : 8;
-      if (dot == 261 && line < 240 && line >= c->oam[0] && line < c->oam[0] + height) {
-        uint8_t attributes = c->oam[2];
-        uint16_t address = sprite_address(c, line, 0);
-        uint8_t low = rom->chr[address], high = rom->chr[address + 8];
-        if (attributes & 0x40) {
-          uint8_t l = 0, h = 0;
-          for (int i = 0; i < 8; i++) l |= (uint8_t)((low >> i & 1) << (7 - i)), h |= (uint8_t)((high >> i & 1) << (7 - i));
-          low = l, high = h;
-        }
-        c->sprite_low = low, c->sprite_high = high, c->sprite_x = c->oam[3];
-        c->sprite_next = true;
-      }
     }
   } else if (dot <= 336) {
     fetch(c, rom, dot);
+    if (dot == 321 && c->rendering) c->copied = c->second[0];
     if (c->rendering_last && (dot == 328 || dot == 336)) {
       c->shift_low = (uint16_t)(c->shift_low << 8);
       c->shift_high = (uint16_t)(c->shift_high << 8);
@@ -138,6 +269,7 @@ static void draw_dot(C *c, const smb_rom *rom, int32_t line, int32_t dot) {
     }
   } else if (c->rendering && dot & 1) {
     c->reaching = name_address(c);
+    c->tile_address = c->vram[c->v & 0x7ff];
   }
 }
 
@@ -147,6 +279,7 @@ static bool draws_soon(const C *c) {
 }
 
 static void step_v(C *c, bool drawing) {
+  c->apart = false;
   c->v = drawing ? next_row(next_column(c->v)) : (c->v + (c->control & 4 ? 32 : 1)) & 0x7fff;
 }
 
@@ -161,17 +294,43 @@ COLD void draw_to(C *c, const smb_rom *rom, int32_t to) {
       c->seen = to < end ? to : end;
       continue;
     }
-    if (settled && !wanted) {
+    if (settled && !wanted && dot == 0 && c->seen + SMB_LINE_DOTS <= to) { /* whole lines without drawing */
       int32_t end = line >= 240 ? SMB_FRAME_DOTS - 1 : DOT(240, 0) - 1;
-      c->seen = to < end ? to : end;
+      c->seen = to < end ? to - (to + 1) % SMB_LINE_DOTS : end;
       c->shift_low = c->shift_high = 0;
-      c->sprite_now = c->sprite_next = false;
+      c->sprite_now = c->sprite_next = 0;
+      c->sprite_index = 0;
+      if (line >= 240) c->sprite_count = 0;
+      continue;
+    }
+    if (settled && !wanted && dot) { /* a part of one */
+      int32_t last = to < now - dot + SMB_LINE_DOTS - 1 ? to - (now - dot) : SMB_LINE_DOTS - 1;
+      if (line < 240 && dot <= 256) {
+        int count = (last < 256 ? last : 256) - dot + 1;
+        c->shift_low = count < 16 ? (uint16_t)(c->shift_low << count) : 0;
+        c->shift_high = count < 16 ? (uint16_t)(c->shift_high << count) : 0;
+      }
+      if (dot <= 257 && last >= 257) {
+        look_to(c, now - dot + 256);
+        c->sprite_index = 0;
+      }
+      c->seen = now - dot + last;
       continue;
     }
     if (settled && dot == 0 && c->seen + SMB_LINE_DOTS <= to) {
       /* A whole line, unless sprite 0 could be hit on it. */
       int32_t top = c->oam[0];
-      if (line == 261 ? c->oam_address < 8 : c->hit || line < top || line > top + (c->control & 0x20 ? 16 : 8)) {
+      if (line == 261 ? c->oam_address < 8 : !c->oam_address && !(c->sprite_next && c->zero_visible) && (c->hit || line < top || line > top + (c->control & 0x20 ? 16 : 8))) {
+        if (line == 261) {
+          if (c->lines_to) look_back(c);
+          c->sprite_count = 0;
+        } else {
+          if (!c->lines_to || c->lines_to != line) {
+            if (c->lines_to) look_back(c);
+            c->lines_from = (uint8_t)line;
+          }
+          c->lines_to = (uint8_t)(line + 1);
+        }
         c->v = line == 261 ? c->t & 0x7fff : (next_row(c->v) & ~0x41f) | (c->t & 0x41f);
         /* The two tiles the next line starts with. */
         for (int i = 0; i < 2; i++) {
@@ -180,8 +339,10 @@ COLD void draw_to(C *c, const smb_rom *rom, int32_t to) {
           c->tile_low = rom->chr[address], c->tile_high = rom->chr[address + 8];
           c->v = next_column(c->v);
         }
-        c->sprite_now = c->sprite_next = false;
+        c->sprite_now = c->sprite_next = 0;
+        c->sprite_index = 8;
         c->reaching = name_address(c);
+        c->tile_address = c->vram[c->v & 0x7ff];
         c->oam_address = 0;
         c->seen += SMB_LINE_DOTS;
         continue;
@@ -189,10 +350,16 @@ COLD void draw_to(C *c, const smb_rom *rom, int32_t to) {
     }
     if (line < 240 || line == 261) draw_dot(c, rom, line, dot);
     c->seen = now;
+    if (!settled) look_to(c, now);
     /* Turning drawing on or off takes a dot to be seen, and one more. */
-    if (c->rendering_last && !c->rendering && line < 240 && dot >= 65 && dot <= 256) c->oam_address++;
+    if (c->rendering_last && !c->rendering && (line < 240 || line == 261) && dot >= 65 && dot <= 256) {
+      c->oam_address++;
+      c->sprite_at = c->oam_address >> 2;
+      c->sprite_byte = c->oam_address & 3;
+    }
     c->rendering_last = c->rendering;
-    if (wanted && !c->rendering) c->reaching = c->v & 0x3fff;
+    if (wanted && !c->rendering && !c->apart) c->reaching = c->v & 0x3fff;
+    if (c->rendering) c->apart = false;
     c->rendering = wanted;
     if (c->v_delay && !--c->v_delay) c->v = c->t = c->v_next;
     if (c->v_step) c->v_step = false, step_v(c, c->rendering && (line < 240 || line == 261));
@@ -209,10 +376,13 @@ COLD void run_events(C *c, const smb_rom *rom) {
     switch (c->event) {
     case SMB_EV_FRAME:
       c->odd = !c->odd;
+      c->frame++;
+      c->apart = false;
       c->drawn = true;
       break;
     case SMB_EV_POLL:
       c->polled = true;
+      if (c->held) c->pad[0] = c->pad_next[0], c->pad[1] = c->pad_next[1];
       break;
     case SMB_EV_VBLANK:
       if (!c->no_vblank) {
@@ -223,7 +393,8 @@ COLD void run_events(C *c, const smb_rom *rom) {
       break;
     case SMB_EV_CLEAR_HIT:
       draw_to(c, rom, DOT(261, 0) - 1);
-      c->hit = false;
+      if (c->lines_to) c->lines_from = c->lines_to - 1, look_back(c);
+      c->hit = c->overflow = false;
       break;
     case SMB_EV_CLEAR_VBLANK:
       c->vblank = false;
@@ -239,7 +410,7 @@ COLD void run_events(C *c, const smb_rom *rom) {
     case SMB_EV_WRAP:
       draw_to(c, rom, SMB_FRAME_DOTS - 1);
       c->dot -= SMB_FRAME_DOTS;
-      c->seen = -1;
+      c->seen = c->looked = -1;
       break;
     }
     c->event = (uint8_t)((c->event + 1) % SMB_EV_COUNT);
@@ -256,20 +427,51 @@ COLD void sample_nmi(C *c) {
   c->nmi_active = c->nmi_need || c->nmi_ready;
 }
 
+/* While busy: before a cycle's access, and at its end. */
+COLD void busy_begin(C *c) {
+  if (c->sample_on) sample_tick(c);
+  if (c->interruptible) sound_run(c);
+  sample_run(c);
+  if (c->strobe_wait && !--c->strobe_wait) {
+    if (c->strobe && !c->strobe_next) c->shift[0] = c->pad[0], c->shift[1] = c->pad[1], c->pads_late |= c->polled;
+    c->strobe = c->strobe_next;
+  }
+}
+
+COLD void busy_end(C *c) {
+  c->irq_ready = c->irq_last;
+  c->irq_last = c->interruptible && (c->frame_irq || c->sample_irq);
+  c->busy = c->sample_on || c->sample_dma || c->interruptible || c->irq_ready || c->irq_last || c->strobe_wait;
+}
+
 /* A cycle is three dots: its access sees the first two done. */
 INLINE void cycle_begin(C *c, const smb_rom *rom) {
   c->cycles++;
   c->dot += 2;
   if (UNLIKELY(c->dot >= c->next)) run_events(c, rom);
+  if (UNLIKELY(c->busy)) busy_begin(c);
 }
 
 INLINE void cycle_end(C *c, const smb_rom *rom) {
   c->dot++;
   if (UNLIKELY(c->dot >= c->next)) run_events(c, rom);
   if (UNLIKELY(c->nmi_active)) sample_nmi(c);
+  if (UNLIKELY(c->busy)) busy_end(c);
 }
 
 /* ---- registers ---- */
+
+/* What the picture unit's bus carried stays for a while: about three frames. */
+static uint8_t carry(C *c, uint8_t driven, uint8_t value) {
+  static const uint8_t groups[3] = {0x1f, 0x20, 0xc0};
+  uint8_t bus = (uint8_t)((c->bus_ppu & ~driven) | (value & driven));
+  for (int i = 0; i < 3; i++) {
+    if (driven & groups[i]) c->bus_age[i] = c->frame;
+    else if (c->frame - c->bus_age[i] > 3) bus &= (uint8_t)~groups[i];
+  }
+  c->bus_ppu = bus;
+  return (uint8_t)(value | (bus & ~driven));
+}
 
 static bool draws(C *c, const smb_rom *rom) {
   draw_to(c, rom, c->dot);
@@ -280,52 +482,59 @@ COLD uint8_t read_register(C *c, const smb_rom *rom, uint16_t address) {
   if (address < 0x4000) {
     switch (address & 7) {
     case 2: {
-      /* Sprite 0 cannot be hit before the line after its first. */
-      if (!c->hit && c->dot >= DOT(c->oam[0] + 1, 0)) draw_to(c, rom, c->dot);
-      uint8_t value = (uint8_t)(c->vblank << 7 | c->hit << 6 | (c->bus_ppu & 0x1f));
+      if (sprites_matter(c)) {
+        draw_to(c, rom, c->dot);
+        look_to(c, c->dot);
+      }
+      uint8_t value = (uint8_t)(c->vblank << 7 | c->hit << 6 | c->overflow << 5);
       c->second_write = false;
       c->vblank = false;
       set_nmi(c, false);
       if (c->dot == SMB_POLL_DOT) c->no_vblank = true;
-      return c->bus_ppu = value;
+      return carry(c, 0xe0, value);
     }
-    case 4:
-      if (draws(c, rom)) c->missing |= SMB_MISSING_PPU_ACCESS;
-      return c->bus_ppu = c->oam[c->oam_address];
+    case 4: {
+      bool drawing = draws(c, rom);
+      look_to(c, c->dot);
+      if (!drawing) return carry(c, 0xff, c->oam[c->oam_address]);
+      int32_t dot = c->dot % SMB_LINE_DOTS - 257; /* what the search is at */
+      if (dot >= 0 && dot < 64) c->found = (uint8_t)((dot >> 3) * 4 + ((dot & 7) > 3 ? 3 : dot & 7)), c->copied = c->second[c->found];
+      return carry(c, 0xff, c->copied);
+    }
     case 7: {
       /* The second of two reads in a row is lost. */
-      if (c->data_read && (uint32_t)c->cycles - c->data_read < 2) return c->bus_ppu;
+      if (c->data_read && (uint32_t)c->cycles - c->data_read < 2) return carry(c, 0, 0);
       c->data_read = (uint32_t)c->cycles;
       bool drawing = draws(c, rom);
-      uint16_t at = drawing ? c->reaching : c->v & 0x3fff;
+      uint16_t at = drawing || c->apart ? c->reaching : c->v & 0x3fff;
       uint8_t value = c->read_buffer;
       c->read_buffer = read_tile(c, rom, at);
-      if (at >= 0x3f00) value = (uint8_t)((*palette_at(c, at) & (c->mask & 1 ? 0x30 : 0x3f)) | (c->bus_ppu & 0xc0));
+      bool color = at >= 0x3f00;
+      if (color) value = (uint8_t)((*palette_at(c, at) & (c->mask & 1 ? 0x30 : 0x3f)) | (c->bus_ppu & 0xc0));
       if (draws_soon(c)) c->v_step = true;
       else step_v(c, false);
-      return c->bus_ppu = value;
+      return carry(c, color ? 0x3f : 0xff, value);
     }
-    default: return c->bus_ppu;
+    default: return carry(c, 0, 0);
     }
   }
   if (address == 0x4016 || address == 0x4017) {
     int i = address & 1;
-    if (c->strobe) {
-      c->shift[i] = c->pad[i];
-    }
+    if (c->strobe) c->shift[i] = c->pad[i], c->pads_late |= c->polled;
     uint8_t bit = c->shift[i] >> 7;
     c->shift[i] = (uint8_t)(c->shift[i] << 1 | 1);
     c->read_pads = true;
     return (c->bus & 0xe0) | bit;
   }
-  if (address == 0x4015) c->missing |= SMB_MISSING_APU_READ;
+  if (address == 0x4015) return sound_status(c) | (c->bus & 0x20);
   return c->bus;
 }
 
 COLD void write_register(C *c, const smb_rom *rom, uint16_t address, uint8_t value) {
   if (address < 0x4000) {
-    c->bus_ppu = value;
+    carry(c, 0xff, value);
     draw_to(c, rom, c->dot);
+    if ((address & 7) < 5) look_to(c, c->dot);
     switch (address & 7) {
     case 0:
       c->control = value;
@@ -336,9 +545,13 @@ COLD void write_register(C *c, const smb_rom *rom, uint16_t address, uint8_t val
     case 1: c->mask = value; break;
     case 3: c->oam_address = value; break;
     case 4:
-      if (draws(c, rom)) c->missing |= SMB_MISSING_PPU_ACCESS;
+      if (draws(c, rom)) {
+        c->oam_address += 4;
+        break;
+      }
       if ((c->oam_address & 3) == 2) value &= 0xe3;
       c->oam[c->oam_address++] = value;
+      c->crowded = 0;
       break;
     case 5:
       if (c->second_write) c->t = (uint16_t)((c->t & ~0x73e0) | (value & 0xf8) << 2 | (value & 7) << 12);
@@ -348,15 +561,20 @@ COLD void write_register(C *c, const smb_rom *rom, uint16_t address, uint8_t val
     case 6:
       if (c->second_write) {
         c->t = (uint16_t)((c->t & ~0xff) | value);
-        if (draws_soon(c)) c->v_next = c->t, c->v_delay = 3;
-        else c->v = c->t;
+        c->v_next = c->t;
+        if (draws_soon(c)) c->v_delay = 3;
+        else {
+          c->v_before = c->v;
+          c->v_written = (uint32_t)c->cycles;
+          c->v = c->t, c->apart = false;
+        }
       } else c->t = (uint16_t)((c->t & 0xff) | (value & 0x3f) << 8);
       c->second_write = !c->second_write;
       break;
     case 7: {
       /* While it draws, the address it is at gets its own low byte. */
       bool drawing = draws(c, rom);
-      uint16_t at = drawing ? c->reaching : c->v & 0x3fff;
+      uint16_t at = drawing || c->apart ? c->reaching : c->v & 0x3fff;
       if (at >= 0x3f00) *palette_at(c, at) = value & 0x3f;
       else if (at >= 0x2000) c->vram[at & 0x7ff] = drawing ? (uint8_t)at : value;
       if (draws_soon(c)) c->v_step = true;
@@ -371,19 +589,18 @@ COLD void write_register(C *c, const smb_rom *rom, uint16_t address, uint8_t val
 #endif
   switch (address) {
   case 0x4014:
-    c->dma = true;
+    c->dma = c->sprite_dma = true;
     c->dma_page = value;
-    break;
-  case 0x4015:
-    if (value & 0x10) c->missing |= SMB_MISSING_DMC;
     break;
   case 0x4016:
 #ifdef SMB_FULL
     if (c->strobe || value & 1) take_pads(c, !(value & 1));
 #endif
-    if (c->strobe && !(value & 1)) c->shift[0] = c->pad[0], c->shift[1] = c->pad[1];
-    c->strobe = value & 1;
+    c->strobe_next = value & 1;
+    c->strobe_wait = c->cycles & 1 ? 1 : 2;
+    c->busy = true;
     break;
+  default: sound_write(c, address, value);
   }
 }
 
@@ -393,10 +610,96 @@ static uint8_t peek(C *c, const smb_rom *rom, uint16_t address) {
   return read_register(c, rom, address);
 }
 
-/* Copies a page to the sprites. It waits for the read after the write that
-   asked for it, which it holds up for 513 or 514 cycles. */
-COLD void run_dma(C *c, const smb_rom *rom, uint16_t address) {
+static uint8_t bus_read(C *c, const smb_rom *rom, uint16_t address) {
+  uint8_t value = peek(c, rom, address);
+  if (address != 0x4015) c->bus = value; /* that one stays inside the chip */
+  return value;
+}
+
+/* A read by one of the two below. If the processor was about to read one of its
+   own registers, those answer as well. */
+static uint8_t dma_read(C *c, const smb_rom *rom, uint16_t address, uint16_t *last, bool inside) {
+  bool own = (address & 0xffe0) == 0x4000;
+  if (!inside) {
+    *last = address;
+    return own ? c->bus : bus_read(c, rom, address);
+  }
+  uint16_t internal = 0x4000 | (address & 0x1f);
+  uint8_t value;
+  if (internal == 0x4015) {
+    value = bus_read(c, rom, internal);
+    if (!own) bus_read(c, rom, address);
+  } else if (internal == 0x4016 || internal == 0x4017) {
+    /* A pad does not notice when it is read twice in a row. */
+    value = *last == internal ? c->bus : bus_read(c, rom, internal);
+    if (!own) {
+      uint8_t outside = bus_read(c, rom, address);
+      value = outside & (0xe0 | value);
+    }
+  } else {
+    value = bus_read(c, rom, address);
+  }
+  *last = internal;
+  return value;
+}
+
+/* The processor is halted, in place of the read it was about to do: for a page
+   to be copied to the sprites, for a byte of a sample, or both at once. */
+COLD void run_dmas(C *c, const smb_rom *rom, uint16_t address) {
+  bool port = address == 0x4016 || address == 0x4017, inside = (address & 0xffe0) == 0x4000;
+  bool hidden = port && c->sample_dma && (c->sample_address & 0x1f) == (address & 0x1f);
+  uint16_t last = address;
   c->dma = false;
+  cycle_begin(c, rom);
+  if (!hidden && !(port && c->sample_abort)) bus_read(c, rom, address);
+  cycle_end(c, rom);
+  if (c->sample_abort) {
+    c->sample_dma = c->sample_abort = false;
+    if (!c->sprite_dma) {
+      c->dma_dummy = false;
+      return;
+    }
+  }
+  int done = 0;
+  uint8_t value = 0;
+  while (c->sample_dma || c->sprite_dma) {
+    bool reads = !(c->cycles & 1); /* every other cycle is for writing */
+    bool sample = reads && c->sample_dma && !c->dma && !c->dma_dummy;
+    bool sprite = !sample && c->sprite_dma && (reads || done & 1);
+    if (c->sample_abort) c->sample_dma = c->sample_abort = c->dma_dummy = c->dma = false;
+    else if (c->dma) c->dma = false;
+    else c->dma_dummy = false;
+    cycle_begin(c, rom);
+    if (sample) {
+      value = dma_read(c, rom, c->sample_address, &last, inside);
+    } else if (sprite && reads) {
+      value = dma_read(c, rom, (uint16_t)(c->dma_page << 8 | (done >> 1)), &last, inside);
+      done++;
+    } else if (sprite) {
+      write_register(c, rom, 0x2004, value);
+      c->bus = value;
+    } else if (!port) {
+      bus_read(c, rom, address);
+    }
+    cycle_end(c, rom);
+    if (sample) {
+      c->sample_dma = c->sample_abort = false;
+      sample_fetched(c);
+    } else if (sprite && !reads && ++done == 0x200) {
+      c->sprite_dma = false;
+    }
+  }
+}
+
+/* The game copies a page of its memory in the vertical blank, with no sample
+   to be played: that takes 513 or 514 cycles. */
+COLD void run_dma(C *c, const smb_rom *rom, uint16_t address) {
+  if (c->busy || !c->sprite_dma || (address >= 0x2000 && address < 0x8000) || (c->dma_page >= 0x20 && c->dma_page < 0x80) ||
+      c->dot < DOT(240, 0) || c->dot > DOT(261, 0) - 520 * 3) {
+    run_dmas(c, rom, address);
+    return;
+  }
+  c->dma = c->sprite_dma = false;
   cycle_begin(c, rom);
   c->bus = peek(c, rom, address);
   cycle_end(c, rom);
@@ -404,8 +707,8 @@ COLD void run_dma(C *c, const smb_rom *rom, uint16_t address) {
     cycle_begin(c, rom);
     cycle_end(c, rom);
   }
-  if (c->dma_page >= 0x20 && c->dma_page < 0x80) c->missing |= SMB_MISSING_DMA_SOURCE;
   draw_to(c, rom, c->dot);
+  look_to(c, c->dot);
   for (int i = 0; i < 256; i++) {
     cycle_begin(c, rom);
     c->bus = peek(c, rom, (uint16_t)(c->dma_page << 8 | i));
@@ -416,7 +719,8 @@ COLD void run_dma(C *c, const smb_rom *rom, uint16_t address) {
     c->oam[c->oam_address++] = value;
     cycle_end(c, rom);
   }
-  c->bus_ppu = c->bus;
+  c->crowded = 0;
+  carry(c, 0xff, c->bus);
 }
 
 /* The processor while it runs: its registers, with the flags apart. Most
@@ -456,7 +760,50 @@ INLINE void settle(C *c, cpu *r) {
   c->dot += r->n * 3;
   if (UNLIKELY(c->nmi_active))
     for (int i = 0; i < r->n; i++) sample_nmi(c);
+  if (UNLIKELY(c->busy)) {
+    c->cycles -= (uint64_t)r->n;
+    for (int i = 0; i < r->n; i++) c->cycles++, busy_begin(c), busy_end(c);
+  }
   r->n = 0;
+}
+
+COLD void change_allowed(C *c, const bool fast, cpu *r) {
+  if (fast) settle(c, r), r->room = 0;
+  c->interruptible = !(r->p & FI);
+  c->busy = true;
+}
+
+/* The flag that keeps interrupts away may have changed. */
+INLINE void allow(C *c, const bool fast, cpu *r) {
+  if (UNLIKELY(!c->interruptible != !!(r->p & FI))) change_allowed(c, fast, r);
+}
+
+/* A register, while running fast: nothing else happens in that cycle, but the
+   fast run ends with the instruction. */
+COLD uint8_t read_settled(C *c, const smb_rom *rom, cpu *r, uint16_t address) {
+  settle(c, r);
+  r->room = 0;
+  c->cycles++;
+  c->dot += 2;
+  if (c->busy) busy_begin(c);
+  c->bus = r->bus;
+  uint8_t value = read_register(c, rom, address);
+  if (address != 0x4015) r->bus = value;
+  c->dot++;
+  if (c->nmi_active) sample_nmi(c);
+  if (c->busy) busy_end(c);
+  return value;
+}
+COLD void write_settled(C *c, const smb_rom *rom, cpu *r, uint16_t address, uint8_t value) {
+  settle(c, r);
+  r->room = 0;
+  c->cycles++;
+  c->dot += 2;
+  if (c->busy) busy_begin(c);
+  write_register(c, rom, address, value);
+  c->dot++;
+  if (c->nmi_active) sample_nmi(c);
+  if (c->busy) busy_end(c);
 }
 
 INLINE uint8_t rd(C *c, const smb_rom *rom, const bool fast, cpu *r, uint16_t address) {
@@ -464,18 +811,7 @@ INLINE uint8_t rd(C *c, const smb_rom *rom, const bool fast, cpu *r, uint16_t ad
   if (fast) {
     if (address < 0x2000) value = c->ram[address & 0x7ff];
     else if (address >= 0x8000) value = rom->prg[address & 0x7fff];
-    else {
-      settle(c, r);
-      r->room = 0;
-      c->cycles++;
-      c->dot += 2;
-      c->bus = r->bus;
-      value = read_register(c, rom, address);
-      r->bus = value;
-      c->dot++;
-      if (c->nmi_active) sample_nmi(c);
-      return value;
-    }
+    else return read_settled(c, rom, r, address);
     r->n++;
     r->bus = value;
     return value;
@@ -484,7 +820,7 @@ INLINE uint8_t rd(C *c, const smb_rom *rom, const bool fast, cpu *r, uint16_t ad
   if (UNLIKELY(c->dma)) run_dma(c, rom, address);
   cycle_begin(c, rom);
   value = peek(c, rom, address);
-  r->bus = value;
+  r->bus = address == 0x4015 ? c->bus : value;
   cycle_end(c, rom);
   return value;
 }
@@ -495,13 +831,7 @@ INLINE void wr(C *c, const smb_rom *rom, const bool fast, cpu *r, uint16_t addre
     if (address < 0x2000) {
       c->ram[address & 0x7ff] = value;
     } else if (address < 0x8000) {
-      settle(c, r);
-      r->room = 0;
-      c->cycles++;
-      c->dot += 2;
-      write_register(c, rom, address, value);
-      c->dot++;
-      if (c->nmi_active) sample_nmi(c);
+      write_settled(c, rom, r, address, value);
       return;
     }
     r->n++;
@@ -509,7 +839,7 @@ INLINE void wr(C *c, const smb_rom *rom, const bool fast, cpu *r, uint16_t addre
   }
   cycle_begin(c, rom);
   if (address < 0x2000) {
-    if (UNLIKELY(c->polled) && c->late_count < 3) {
+    if (UNLIKELY(c->polled) && c->late_count < 6) {
       c->late_address[c->late_count] = address & 0x7ff;
       c->late_value[c->late_count++] = c->ram[address & 0x7ff];
     }
@@ -587,6 +917,7 @@ INLINE uint16_t at_pointer_y(C *c, const smb_rom *rom, const bool fast, cpu *r, 
 INLINE void branch(C *c, const smb_rom *rom, const bool fast, cpu *r, bool taken) {
   int8_t offset = (int8_t)NEXT();
   if (!taken) return;
+  if (!fast && c->irq_last && !c->irq_ready) c->irq_last = false; /* one that just came has to wait */
   RD(r->pc);
   uint16_t target = (uint16_t)(r->pc + offset);
   if ((target ^ r->pc) & 0xff00) RD((r->pc & 0xff00) | (target & 0xff));
@@ -599,11 +930,14 @@ INLINE void interrupt(C *c, const smb_rom *rom, cpu *r) {
   RD(r->pc);
   PUSH(r->pc >> 8);
   PUSH(r->pc);
+  uint16_t vector = c->nmi_need ? 0xfffa : 0xfffe;
   c->nmi_need = false;
   PUSH(flags(r) | FU);
   r->p |= FI;
-  uint8_t low = RD(0xfffa);
-  r->pc = (uint16_t)(RD(0xfffb) << 8 | low);
+  allow(c, fast, r);
+  uint8_t low = RD(vector);
+  r->pc = (uint16_t)(RD(vector + 1) << 8 | low);
+  c->nmi_ready = c->irq_ready = false; /* its first instruction comes before another */
 }
 
 /* The stores that mix the address into the value. */
@@ -643,6 +977,14 @@ INLINE void store_masked(C *c, const smb_rom *rom, const bool fast, cpu *r, uint
   case zp: MODIFY(ZP, op) case zpx: MODIFY(ZPX, op) case ab: MODIFY(AB, op) case abx: MODIFY(ABXW, op)
 #define MODIFIES_ALL(op, zp, zpx, ab, abx, aby, ix, iy)                                                                \
   MODIFIES(op, zp, zpx, ab, abx) case aby: MODIFY(ABYW, op) case ix: MODIFY(IX, op) case iy: MODIFY(IYW, op)
+
+COLD void jam(C *c, const smb_rom *rom, bool fast, cpu *r) {
+  (void)RD(r->pc);
+  r->pc--;
+  r->jammed = true;
+  c->nmi_ready = c->irq_ready = false;
+  r->room = 0;
+}
 
 INLINE void execute(C *c, const smb_rom *rom, const bool fast, cpu *r) {
   uint8_t op = NEXT();
@@ -714,8 +1056,8 @@ INLINE void execute(C *c, const smb_rom *rom, const bool fast, cpu *r) {
   case 0x88: RD(r->pc); r->y = nz(r, (uint8_t)(r->y - 1)); break;
   case 0x18: RD(r->pc); r->carry = 0; break;
   case 0x38: RD(r->pc); r->carry = 1; break;
-  case 0x58: RD(r->pc); r->p &= (uint8_t)~FI; c->missing |= SMB_MISSING_IRQ; break;
-  case 0x78: RD(r->pc); r->p |= FI; break;
+  case 0x58: RD(r->pc); r->p &= (uint8_t)~FI; allow(c, fast, r); break;
+  case 0x78: RD(r->pc); r->p |= FI; allow(c, fast, r); break;
   case 0xb8: RD(r->pc); r->p &= (uint8_t)~FV; break;
   case 0xd8: RD(r->pc); r->p &= (uint8_t)~FD; break;
   case 0xf8: RD(r->pc); r->p |= FD; break;
@@ -734,7 +1076,7 @@ INLINE void execute(C *c, const smb_rom *rom, const bool fast, cpu *r) {
     r->pc = AB;
     /* The game waits for the next frame in an instruction that jumps to
        itself: go to the last round of it before anything happens. */
-    if (r->pc == from && !c->nmi_active && !c->polled && !c->drawn) {
+    if (r->pc == from && !c->nmi_active && !c->busy && !c->polled && !c->drawn) {
       if (fast) settle(c, r), r->room = 0;
       int32_t rounds = (c->next - c->dot) / 9 - 1;
       if (rounds > 0) c->dot += rounds * 9, c->cycles += (uint64_t)(rounds * 3);
@@ -765,9 +1107,9 @@ INLINE void execute(C *c, const smb_rom *rom, const bool fast, cpu *r) {
     RD(r->pc);
     RD(0x100 | r->sp);
     set_flags(r, POP() & (uint8_t)~(FB | FU));
+    allow(c, fast, r);
     uint8_t low = POP();
     r->pc = (uint16_t)(POP() << 8 | low);
-    if (!(r->p & FI)) c->missing |= SMB_MISSING_IRQ;
   } break;
   case 0x00: {
     RD(r->pc);
@@ -778,6 +1120,7 @@ INLINE void execute(C *c, const smb_rom *rom, const bool fast, cpu *r) {
     c->nmi_need = false;
     PUSH(flags(r) | FB | FU);
     r->p |= FI;
+    allow(c, fast, r);
     uint16_t vector = nmi ? 0xfffa : 0xfffe;
     uint8_t low = RD(vector);
     r->pc = (uint16_t)(RD(vector + 1) << 8 | low);
@@ -790,7 +1133,7 @@ INLINE void execute(C *c, const smb_rom *rom, const bool fast, cpu *r) {
     RD(r->pc);
     RD(0x100 | r->sp);
     set_flags(r, POP() & (uint8_t)~(FB | FU));
-    if (!(r->p & FI)) c->missing |= SMB_MISSING_IRQ;
+    allow(c, fast, r);
     break;
 
   /* The instructions the processor has without meaning to. */
@@ -838,10 +1181,8 @@ INLINE void execute(C *c, const smb_rom *rom, const bool fast, cpu *r) {
   case 0x9f: { uint16_t base = AB; store_masked(c, rom, fast, r, base, r->y, r->a & r->x); } break;
   case 0x9b: { uint16_t base = AB; store_masked(c, rom, fast, r, base, r->y, r->a & r->x); r->sp = r->a & r->x; } break;
   case 0x93: { uint16_t base = pointer(c, rom, fast, r, NEXT()); store_masked(c, rom, fast, r, base, r->y, r->a & r->x); } break;
-  default: /* the rest stop the processor until a reset */
-    r->pc--;
-    r->jammed = true;
-    r->room = 0;
+  default: /* the rest repeat until a reset, and nothing interrupts them */
+    jam(c, rom, fast, r);
     return;
   }
 }
@@ -851,15 +1192,17 @@ enum { LONGEST = 9 };
 
 /* One instruction, or the entry into the interrupt that is due. */
 COLD void step(C *c, const smb_rom *rom) {
-  if (UNLIKELY(c->jammed)) {
-    cycle_begin(c, rom);
-    cycle_end(c, rom);
-    return;
-  }
   cpu r = take(c);
-  if (UNLIKELY(c->nmi_ready)) interrupt(c, rom, &r);
+  if (UNLIKELY(c->nmi_ready || c->irq_ready)) interrupt(c, rom, &r);
   else execute(c, rom, false, &r);
   give(c, &r);
+  if (UNLIKELY(c->drawn && !c->nmi_ready && !c->irq_ready)) {
+    /* Here ends a frame of Mesen's. It counts these delays once more then. */
+    c->drawn = false;
+    c->frame_ended = true;
+    c->frame_late = c->polled;
+    if (c->sample_on) sample_tick(c);
+  }
 }
 
 /* Instructions for as long as nothing is due. */
@@ -871,11 +1214,29 @@ COLD void run_fast(C *c, const smb_rom *rom) {
   give(c, &r);
 }
 
-INLINE bool is_quiet(const C *c) { return !c->nmi_active && !c->dma && !c->jammed && c->dot + LONGEST * 3 < c->next; }
+INLINE bool is_quiet(const C *c) { return !c->nmi_active && !c->busy && !c->dma && !c->jammed && c->dot + LONGEST * 3 < c->next; }
+
+/* The instruction a tick ends in. If it looks at the pads after that, it has to
+   wait for them: the world stays before it. */
+COLD void step_last(C *c, const smb_rom *rom) {
+  C before = *c;
+#ifdef SMB_MARKS
+  mark start = get_mark(c);
+#endif
+  c->pads_late = false;
+  step(c, rom);
+  if (!c->polled || !c->pads_late || c->held) return;
+  *c = before;
+#ifdef SMB_MARKS
+  go_back(c, start);
+#endif
+  c->held = c->polled = true;
+}
 
 static void run(C *c, const smb_rom *rom, const bool *flag) {
   while (!*flag) {
     if (is_quiet(c)) run_fast(c, rom);
+    else if (UNLIKELY((c->event == SMB_EV_POLL || c->dma) && (c->strobe || c->strobe_wait))) step_last(c, rom);
     else step(c, rom);
   }
 }
@@ -888,6 +1249,7 @@ void smb_console_step(C *c, const smb_rom *rom) { step(c, rom); }
 
 void smb_console_elapse(C *c, const smb_rom *rom, int cycles) {
   if (UNLIKELY(c->dma) && cycles) run_dma(c, rom, 0x8000);
+  for (; c->busy && cycles; cycles--) cycle_begin(c, rom), cycle_end(c, rom);
   c->cycles += (uint64_t)cycles;
   c->dot += cycles * 3;
   if (UNLIKELY(c->dot >= c->next)) run_events(c, rom);
@@ -911,63 +1273,100 @@ void smb_console_write(C *c, const smb_rom *rom, uint16_t address, uint8_t value
 
 /* ---- power, reset, ticks ---- */
 
-static void start(C *c, const smb_rom *rom) {
+void smb_console_catch_up(C *c, const smb_rom *rom) {
+  draw_to(c, rom, c->dot);
+  look_to(c, c->dot);
+  sound_run(c);
+  sample_run(c);
+}
+
+static void start(C *c, const smb_rom *rom, bool power) {
+  if (!power) {
+    smb_console_catch_up(c, rom);
+    if ((uint32_t)c->cycles - c->v_written < 2) c->v = c->v_before; /* too late to get there */
+  }
+  c->v_written = 0x80000000;
   c->pc = (uint16_t)(rom->prg[0x7ffd] << 8 | rom->prg[0x7ffc]);
   c->cycles = (uint64_t)-1;
   c->dot = 1 + c->alignment;
   c->event = SMB_EV_FRAME;
   c->next = kEventDot[SMB_EV_FRAME];
   c->odd = true;
-  c->seen = -1;
+  c->seen = c->looked = -1;
   c->control = c->mask = c->oam_address = c->bus_ppu = c->read_buffer = 0;
   c->second_write = c->rendering = c->rendering_last = c->no_vblank = false;
   c->fine_x = c->v_delay = 0;
   c->v_step = false;
   c->t = 0;
+  c->reaching = 0;
+  c->apart = true;
   c->shift_low = c->shift_high = 0;
-  c->tile_low = c->tile_high = 0;
-  c->sprite_now = c->sprite_next = false;
-  c->nmi_line = c->nmi_last = c->nmi_need = c->nmi_ready = c->nmi_active = false;
-  c->dma = c->jammed = false;
-  c->polled = false;
+  c->tile_address = c->tile_low = c->tile_high = 0;
+  c->sprite_now = c->sprite_next = 0;
+  c->frame = 1;
+  memset(c->bus_age, 0, sizeof c->bus_age);
+  c->copied = c->found = c->sprite_at = c->sprite_byte = c->sprite_count = c->sprite_index = c->overflow_left = 0;
+  c->in_range = c->all_seen = c->zero_found = c->zero_visible = false;
+  c->nmi_line = false;
+  c->nmi_active = true;
+  c->interruptible = c->jammed = false;
+  c->dma = c->sprite_dma = c->sample_dma = c->sample_abort = false;
+  c->busy = true;
+  sound_reset(c, power);
+  c->polled = c->held = c->drawn = c->frame_ended = c->frame_late = false;
+  c->data_read = 0;
   c->late_count = 0;
   for (int i = 0; i < 8; i++) {
     cycle_begin(c, rom);
     cycle_end(c, rom);
   }
+  c->nmi_ready = c->irq_ready = false; /* an instruction comes first */
 }
 
 static void power_on(C *c, const smb_rom *rom, const uint8_t *ram, int alignment) {
   memset(c, 0, sizeof *c);
   c->alignment = (uint8_t)alignment;
   if (ram) memcpy(c->ram, ram, sizeof c->ram);
+  /* Colors a real console was seen to start with. */
+  static const uint8_t colors[0x20] = {9, 1, 0, 1, 0, 2, 2, 13, 8, 16, 8, 36, 0, 0, 4, 44, 9, 1, 52, 3, 0, 4, 0, 20, 8, 58, 0, 2, 0, 32, 44, 8};
+  memcpy(c->palette, colors, sizeof colors);
   c->sp = 0xfd;
   c->p = FI;
-  start(c, rom);
+  start(c, rom, true);
   run(c, rom, &c->polled);
 }
 
 void smb_console_init(C *c, const smb_rom *rom, const uint8_t *ram) { power_on(c, rom, ram, 0); }
 
-const bool *smb_console_begin(C *c, smb_input input) {
+const bool *smb_console_begin(C *c, const smb_rom *rom, smb_input input) {
+  if (UNLIKELY(c->held)) { /* the instruction the last tick ended in */
+    c->polled = false;
+    c->pad_next[0] = input.pad[0];
+    c->pad_next[1] = input.pad[1];
+    step(c, rom);
+    c->held = false;
+  }
   c->pad[0] = input.pad[0];
   c->pad[1] = input.pad[1];
-  c->read_pads = c->drawn = c->polled = false;
+  c->read_pads = c->polled = false;
   c->late_count = 0;
-  return input.reset ? &c->drawn : &c->polled;
+  c->frame_ended = c->frame_late;
+  c->frame_late = false;
+  return input.reset ? &c->frame_ended : &c->polled;
 }
 
-/* The button takes effect as the last line has been drawn. */
+/* The reset button counts when the instruction ends in which the picture did.
+   If the tick was over by then, that is up to the next input. */
 void smb_console_end(C *c, const smb_rom *rom, smb_input input) {
-  if (!input.reset) return;
+  if (!input.reset || c->polled) return;
   c->sp -= 3;
   c->p |= FI;
-  start(c, rom);
+  start(c, rom, false);
   run(c, rom, &c->polled);
 }
 
 void smb_console_tick(C *c, const smb_rom *rom, smb_input input) {
-  run(c, rom, smb_console_begin(c, input));
+  run(c, rom, smb_console_begin(c, rom, input));
   smb_console_end(c, rom, input);
 }
 

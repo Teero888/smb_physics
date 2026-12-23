@@ -26,11 +26,24 @@ static void take_pads(smb_world *world, bool taken) {
   f->used += taken;
 }
 
+typedef struct mark { int used, count; } mark;
+static mark get_mark(const smb_world *world) {
+  const full *f = (const full *)world;
+  return (mark){f->used, f->sound ? f->sound->count : 0};
+}
+static void go_back(smb_world *world, mark to) {
+  full *f = (full *)world;
+  f->used = to.used;
+  if (f->sound) f->sound->count = to.count;
+}
+
 #define SMB_FULL
+#define SMB_MARKS
 #define smb_console_init smb_full_init
 #define smb_console_begin smb_full_begin
 #define smb_console_end smb_full_end
 #define smb_console_tick smb_full_tick
+#define smb_console_catch_up smb_full_catch_up
 #include "console.c"
 
 int smb_world_tick_full(smb_world *world, const smb_rom *rom, const smb_input *inputs, int count, smb_sound *sound) {

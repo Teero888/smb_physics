@@ -65,16 +65,23 @@ static bool load_movie(movie *m, const char *path) {
 
 /* What anything could ever notice: all but registers and latches that are
    written before they are read again. */
-static const char *difference(const smb_world *a, const smb_world *b) {
+static const char *difference(const smb_world *first, const smb_world *second) {
+  smb_world x = *first, y = *second, *a = &x, *b = &y;
+  smb_console_catch_up(a, &rom);
+  smb_console_catch_up(b, &rom);
 #define SAME(field) \
   if (memcmp(&a->field, &b->field, sizeof a->field)) return #field;
   SAME(ram) SAME(oam) SAME(vram) SAME(palette) SAME(cycles) SAME(dot) SAME(next) SAME(event) SAME(pc) SAME(sp)
   SAME(jammed) SAME(nmi_line) SAME(nmi_last) SAME(nmi_need) SAME(nmi_ready) SAME(nmi_active) SAME(dma) SAME(odd)
   SAME(vblank) SAME(no_vblank) SAME(hit) SAME(control) SAME(mask) SAME(oam_address) SAME(second_write) SAME(fine_x)
-  SAME(t) SAME(rendering) SAME(rendering_last) SAME(shift) SAME(strobe) SAME(missing) SAME(drawn) SAME(polled)
-  SAME(read_pads)
+  SAME(t) SAME(rendering) SAME(rendering_last) SAME(shift) SAME(strobe) SAME(drawn) SAME(frame_ended) SAME(frame_late) SAME(held) SAME(polled)
+  SAME(read_pads) SAME(overflow) SAME(second) SAME(copied) SAME(sprite_at) SAME(sprite_byte) SAME(zero_visible)
+  SAME(frame) SAME(interruptible) SAME(irq_last) SAME(irq_ready) SAME(busy) SAME(sound_time) SAME(sequence_start) SAME(step)
+  SAME(step_block) SAME(sequence_wait) SAME(five_steps) SAME(no_frame_irq) SAME(frame_flag) SAME(frame_irq) SAME(length)
+  SAME(enabled) SAME(reloads) SAME(halted) SAME(halted_next) SAME(sample_timer) SAME(sample_bits) SAME(sample_irq)
+  SAME(sample_left) SAME(sample_on)
   if (a->pc == 0x8057) {
-    if (a->bus_ppu != b->bus_ppu) return "bus_ppu";
+    SAME(bus_ppu) SAME(bus_age)
   } else if (a->pc < 0x8178 || a->pc > 0x8181) { /* the interrupt's end gets them all anew */
     SAME(a) SAME(x) SAME(y) SAME(p)
   }

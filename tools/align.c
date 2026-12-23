@@ -28,7 +28,6 @@ static frame *movie;
 static long movie_length;
 static uint8_t power_on[0x800];
 static bool has_ram;
-static uint32_t missing;
 
 /* The likeliest first: ties go to it. */
 static const long kOffsets[] = {2, 3, 1, 4, 0, 5, -1};
@@ -96,7 +95,6 @@ static bool held(long tick) {
 
 static result finish(run *s, long offset, long limit, FILE *out) {
   while (s->i < movie_length && s->r.ticks < limit) advance(s, offset, held(s->r.ticks), out);
-  missing |= s->c.missing;
   return s->r;
 }
 
@@ -197,16 +195,15 @@ int main(int argc, char **argv) {
   FILE *out = fopen(argv[3], "wb");
   if (!out) return perror(argv[3]), 1;
   fwrite("SMBI\0\0\0\0", 1, 8, out);
-  missing = 0;
   best = play(chosen, movie_length + MAX_HOLDS, out);
   uint32_t ticks = (uint32_t)best.ticks;
   fseek(out, 4, SEEK_SET);
   fwrite(&ticks, 4, 1, out);
   fclose(out);
   const char *name = strrchr(argv[2], '/');
-  printf("%s\toffset %ld\tties %d\tticks %ld\tlag %ld\tcleared %d\tbest %d-%d\tfinished %d\tlast progress %ld\tmissing %x\theld",
+  printf("%s\toffset %ld\tties %d\tticks %ld\tlag %ld\tcleared %d\tbest %d-%d\tfinished %d\tlast progress %ld\theld",
          name ? name + 1 : argv[2], chosen, ties, best.ticks, best.lag, best.cleared, best.best / 4 + 1, best.best % 4 + 1,
-         best.finished, best.last_progress, missing);
+         best.finished, best.last_progress);
   for (int h = 0; h < hold_count; h++) printf(" %ld", holds[h]);
   printf("\n");
   return 0;

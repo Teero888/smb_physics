@@ -37,6 +37,7 @@ static void take_pads(smb_world *world, bool now) {
 #define smb_console_begin latches_begin
 #define smb_console_end latches_end
 #define smb_console_tick latches_tick
+#define smb_console_catch_up latches_catch_up
 #include "../src/common/console.c"
 
 int main(int argc, char **argv) {
@@ -68,6 +69,6 @@ int main(int argc, char **argv) {
     if (!ended) at++;
   }
   fclose(out);
-  printf("%ld frames, pads taken %ld times, missing %x\n", frames, taken, world.missing);
+  printf("%ld frames, pads taken %ld times\n", frames, taken);
   return 0;
 }

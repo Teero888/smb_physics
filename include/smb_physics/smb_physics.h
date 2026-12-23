@@ -41,23 +41,11 @@ typedef struct smb_input {
   bool reset;     /* the console's reset button, pressed as the frame ends */
 } smb_input;
 
-/* Things a program could do that the library does not have. The game does none
-   of them; code run through its glitches might. One is not told: the picture
-   unit's sign of too many sprites on a line, which the game never looks at,
-   always reads as 0. */
-enum {
-  SMB_MISSING_DMC = 1 << 0,        /* plays a sample, which takes cycles */
-  SMB_MISSING_APU_READ = 1 << 1,   /* reads the sound unit's status */
-  SMB_MISSING_IRQ = 1 << 2,        /* lets interrupts through */
-  SMB_MISSING_PPU_ACCESS = 1 << 3, /* uses sprite memory while drawing */
-  SMB_MISSING_DMA_SOURCE = 1 << 4, /* copies sprites from registers */
-};
-
 /*
  * The whole state of the console. Plain data: copy it with an assignment.
  *
  * It rests between two instructions, at the first one to end after the picture
- * reached the vertical blank. In a frame the game was too slow for, that is in
+ * reached the vertical blank (or before that one, if it needs the next input). In a frame the game was too slow for, that is in
  * the middle of its work.
  */
 typedef struct smb_world {
@@ -78,18 +66,24 @@ typedef struct smb_world {
   uint8_t bus; /* what its bus last carried */
   bool jammed; /* a halting instruction ran */
   bool nmi_line, nmi_last, nmi_need, nmi_ready, nmi_active;
-  bool dma;
+  bool interruptible, irq_last, irq_ready;
+  bool busy;       /* something has to be looked after every cycle */
+  bool dma;        /* the processor is to be halted, for one of these: */
+  bool sprite_dma, sample_dma;
+  bool dma_dummy, sample_abort;
   uint8_t dma_page;
 
   /* the picture unit */
   bool odd; /* the frame drops a dot if it draws */
-  bool vblank, no_vblank, hit;
+  bool vblank, no_vblank, hit, overflow;
   uint8_t control, mask, oam_address, bus_ppu, read_buffer;
   bool second_write;
   uint8_t fine_x;
   uint16_t v, t; /* the address counter and its latch */
   uint16_t reaching; /* the address the picture unit is at while it draws */
-  uint16_t v_next;
+  bool apart; /* it is not at v though nothing is drawn, as after a reset */
+  uint16_t v_next, v_before;
+  uint32_t v_written; /* the cycle v_before became v_next */
   uint8_t v_delay; /* dots until v becomes v_next */
   bool v_step;     /* v goes on after the next dot */
   uint32_t data_read; /* the cycle picture memory was last read in */
@@ -98,21 +92,44 @@ typedef struct smb_world {
   uint16_t shift_low, shift_high;
   uint8_t tile_low, tile_high;
   uint16_t tile_address;
-  bool sprite_next, sprite_now;
+  uint8_t sprite_next, sprite_now; /* where the first sprite shows, on this line and the next */
   uint8_t sprite_low, sprite_high, sprite_x;
+  uint32_t frame;      /* since power-on or reset */
+  uint32_t bus_age[3]; /* the frame in which bits 0-4, 5 and 6-7 of bus_ppu were set */
 
-  uint8_t pad[2];
+  /* the search for the next line's sprites */
+  uint8_t second[0x20];
+  uint8_t lines_from, lines_to; /* it is yet to be done for these */
+  uint8_t crowded; /* the first line that could have too many, plus one: 0 is not known, 255 none */
+  int32_t looked;               /* the last dot it has gone through */
+  uint8_t copied, found, sprite_at, sprite_byte, sprite_count, sprite_index, overflow_left;
+  bool in_range, all_seen, zero_found, zero_visible;
+
+  /* the sound unit: what a program can tell of it */
+  uint64_t sound_time, sample_time, sequence_start, frame_flag_end;
+  uint8_t step, step_block, sequence_wait, sequence_value;
+  bool five_steps, no_frame_irq, frame_flag, frame_irq;
+  uint8_t length[4], length_next[4], length_before[4];
+  uint8_t enabled, reloads, halted, halted_next;
+  uint16_t sample_start, sample_length, sample_address, sample_left, sample_timer;
+  uint8_t sample_rate, sample_bits, sample_begins, sample_ends;
+  bool sample_wants_irq, sample_loops, sample_irq, sample_ready, sample_on;
+
+  uint8_t pad[2], pad_next[2];
   uint8_t shift[2];
-  bool strobe;
-
-  uint8_t missing;  /* SMB_MISSING_*, since power-on */
-  bool drawn;       /* the last line was just drawn */
+  bool strobe, strobe_next;
+  uint8_t strobe_wait; /* cycles until it gets there */
+  bool drawn;       /* the last line was just drawn, */
+  bool frame_ended; /* and the instruction that was drawn in is done, */
+  bool frame_late;  /* but only after the tick */
   bool polled;      /* a tick just ended */
+  bool pads_late;   /* the instruction it ended in looked at the pads after that */
+  bool held;        /* so it is yet to be done */
   bool read_pads;   /* the game read the pads in the last tick: false is a lag frame */
 
   /* What the instruction under way as the tick ended overwrote after that. */
-  uint8_t late_count, late_value[3];
-  uint16_t late_address[3];
+  uint8_t late_count, late_value[6];
+  uint16_t late_address[6];
 } smb_world;
 
 /* Takes a ROM file, with or without a header. False if it is not the NTSC

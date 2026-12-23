@@ -1,10 +1,11 @@
 /* The sound player. Nobody hears it here, but it takes its time and counts in
-   RAM. apu() is where its registers would be written. */
+   RAM. apu() writes to its registers. */
+#include "../common/sound_unit.h"
 #include "code.h"
 
 enum { SQUARE1 = 0x4000, SQUARE2 = 0x4004, TRIANGLE = 0x4008, NOISE = 0x400c, DAC = 0x4011, CHANNELS = 0x4015 };
 
-static inline void apu(G *g, u16 address, u8 value) { (void)g, (void)address, (void)value; }
+static inline void apu(G *g, u16 address, u8 value) { sound_game_write(g->w, address, value); }
 
 static void set_square1(G *g, u8 volume, u8 sweep) {
   T(14);
@@ -835,7 +836,7 @@ void play_sound(G *g) {
     return;
   }
   T(19);
-  apu(g, 0x4017, 0xff);
+  sound_restart(g->w, g->w->cycles + (uint64_t)g->cycles - 38, 0xff); /* 6 have passed since, and 32 are the caller's for later */
   apu(g, CHANNELS, 0x0f);
   bool pause = R(PAUSE_MODE);
   if (pause) {

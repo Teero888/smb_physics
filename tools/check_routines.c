@@ -93,7 +93,7 @@ int main(int argc, char **argv) {
     for (tick = 0; fread(record, 1, 16, f) == 16; tick++) {
       fseek(f, 3 * (record[12] | record[13] << 8), SEEK_CUR);
       smb_input input = {{record[9], record[10]}, record[8] == 1};
-      const bool *flag = smb_console_begin(&w, input);
+      const bool *flag = smb_console_begin(&w, rom, input);
       while (!*flag) {
         if (at[w.pc] && !w.nmi_ready) {
           routine *r = &routines[at[w.pc] - 1];

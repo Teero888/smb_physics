@@ -349,6 +349,7 @@ static bool run_frame(smb_world *restrict w, const smb_rom *restrict rom) {
   T(4 + 8);
   CALL(0x80ab, T(4 + 4 + 6));
   T(4 + 6);
+  if (UNLIKELY(!(mask & 0x18) && w->lines_to)) smb_console_catch_up(w, rom); /* the last picture's sprites go */
   w->cycles += 513 + (~w->cycles & 1);
   for (int i = 0; i < 0x100; i += 8) {
     uint64_t four;
@@ -429,6 +430,7 @@ static bool run_frame(smb_world *restrict w, const smb_rom *restrict rom) {
 
   /* Back to the loop, and around until the next tick. */
   T(RETURN);
+  bool late = NOW() - 19 >= next + DOT(240, 0); /* its last write came after the picture */
   int64_t end = next + SMB_POLL_DOT - NOW();
   if (UNLIKELY(end < 0)) return false;
   w->cycles += (uint64_t)((end + 8) / 9 * 3);
@@ -440,8 +442,10 @@ static bool run_frame(smb_world *restrict w, const smb_rom *restrict rom) {
   w->vblank = w->nmi_line = w->nmi_last = w->nmi_need = w->nmi_active = blank;
   w->nmi_ready = rest >= 4;
   w->odd = !w->odd;
-  w->drawn = w->polled = true;
+  w->frame_ended = w->polled = true;
   w->control = w->bus_ppu = control | 0x80;
+  w->bus_age[0] = w->bus_age[1] = w->bus_age[2] = w->frame + late;
+  w->frame++;
   w->mask = mask;
   w->oam_address = 0;
   w->second_write = false;
@@ -453,7 +457,11 @@ static bool run_frame(smb_world *restrict w, const smb_rom *restrict rom) {
     unsigned column = (w->t & 0x1fu) + 2;
     w->v = (u16)(0x800 | ((w->t & 0x400) ^ (column >> 5 << 10)) | (column & 0x1f));
   }
-  w->seen = w->dot;
+  w->seen = w->looked = w->dot;
+  w->overflow = false;
+  w->lines_from = 0;
+  w->lines_to = on ? 240 : 0;
+  w->crowded = 0;
   w->shift_low = w->shift_high = 0;
   w->sprite_next = w->sprite_now = false;
   return true;
@@ -463,7 +471,7 @@ static bool run_frame(smb_world *restrict w, const smb_rom *restrict rom) {
 /* At rest in the loop, with nothing out of the ordinary. */
 static bool ordinary(const smb_world *w) {
   int rest = w->dot - SMB_POLL_DOT;
-  return w->pc == IDLE && w->sp == 0xff && !w->jammed && !w->dma && !w->no_vblank && rest >= 0 && rest <= 8 &&
+  return !w->busy && !w->held && !w->frame_late && w->pc == IDLE && w->sp == 0xff && !w->jammed && !w->dma && !w->no_vblank && rest >= 0 && rest <= 8 &&
          (w->control & 0xa0) == 0x80 && w->rendering == w->rendering_last && w->rendering == ((w->mask & 0x18) != 0) &&
          w->event == (rest ? SMB_EV_CLEAR_HIT : SMB_EV_VBLANK) && w->nmi_need == (rest >= 1) && w->nmi_ready == (rest >= 4);
 }

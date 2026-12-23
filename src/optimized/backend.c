@@ -12,9 +12,9 @@ long smb_stats[2];
 #endif
 
 /* What a frame changes that running it once more would not change alike: all
-   but the sprites and picture memory. */
+   but picture memory. */
 typedef struct saved {
-  u8 ram[0x800];
+  u8 ram[0x900]; /* and the sprites */
   u8 rest[sizeof(smb_world) - offsetof(smb_world, palette)];
 } saved;
 
