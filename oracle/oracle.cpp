@@ -1,0 +1,215 @@
+// Plays controller inputs on Mesen2's NES core and records the console's RAM
+// at every vertical blank.
+//
+//   smb_oracle ROM INPUT.inp OUTPUT.trace [--offset N] [--ram FILE] [--frames N]
+//
+// The formats are described in README.md.
+#include "pch.h"
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <mutex>
+#include "NES/Input/NesController.h"
+#include "NES/NesConsole.h"
+#include "NES/NesTypes.h"
+#include "Shared/BaseControlManager.h"
+#include "Shared/EmuSettings.h"
+#include "Shared/Emulator.h"
+#include "Shared/Interfaces/IInputProvider.h"
+#include "Shared/Interfaces/INotificationListener.h"
+#include "Shared/KeyManager.h"
+#include "Shared/MemoryType.h"
+#include "Shared/NotificationManager.h"
+#include "Shared/SystemActionManager.h"
+#include "Utilities/FolderUtilities.h"
+#include "Utilities/VirtualFile.h"
+
+namespace {
+
+constexpr size_t kRam = 0x800;
+
+struct Frame {
+  uint8_t command, pad[2];
+};
+
+struct Recorder : IInputProvider, INotificationListener {
+  Emulator *emu = nullptr;
+  FILE *out = nullptr;
+  std::vector<Frame> frames;
+  long offset = 0; // movie frame of the first vertical blank
+  long poll = -1;  // vertical blanks seen so far, minus one
+  long polls = 0;  // how many to record
+  uint8_t power_on[kRam] = {}, last[kRam] = {};
+  uint64_t last_cycle = 0;
+  uint32_t last_lag = 0;
+  long lags = 0, busy = 0, victories = 0;
+  uint8_t last_mode = 0;
+  int best = 0;
+
+  std::mutex mutex;
+  std::condition_variable wake;
+  bool done = false;
+
+  void ProcessNotification(ConsoleNotificationType type, void *) override {
+    // The console is new after a load or a power cycle, and has not run yet.
+    if (type != ConsoleNotificationType::GameLoaded) return;
+    emu->RegisterInputProvider(this);
+    memcpy(emu->GetMemory(MemoryType::NesInternalRam).Memory, power_on, kRam);
+  }
+
+  Frame at(long index) const {
+    index += offset;
+    return index >= 0 && index < (long)frames.size() ? frames[index] : Frame{};
+  }
+
+  void record(const NesState &state) {
+    const uint8_t *ram = (const uint8_t *)emu->GetMemory(MemoryType::NesInternalRam).Memory;
+    uint8_t buffer[16 + kRam * 3];
+    uint16_t changes = 0;
+    uint8_t *p = buffer + 16;
+    for (size_t i = 0; i < kRam; i++) {
+      if (ram[i] == last[i]) continue;
+      p[0] = (uint8_t)i, p[1] = (uint8_t)(i >> 8), p[2] = ram[i];
+      p += 3, changes++;
+    }
+    memcpy(last, ram, kRam);
+    uint32_t lag = emu->GetLagCounter();
+    uint8_t flags = lag != last_lag;
+    last_lag = lag;
+    uint32_t cycles = (uint32_t)(state.Cpu.CycleCount - last_cycle);
+    last_cycle = state.Cpu.CycleCount;
+    Frame input = at(poll);
+    uint16_t pc = state.Cpu.PC;
+    // The endless loop the console waits in between two frames.
+    if (pc < 0x8057 || pc > 0x805a) flags |= 2, busy++;
+    lags += flags & 1;
+    memcpy(buffer, &cycles, 4);
+    memcpy(buffer + 4, &pc, 2);
+    buffer[6] = flags, buffer[7] = state.Cpu.SP;
+    buffer[8] = input.command, buffer[9] = input.pad[0], buffer[10] = input.pad[1], buffer[11] = 0;
+    memcpy(buffer + 12, &changes, 2);
+    buffer[14] = buffer[15] = 0;
+    fwrite(buffer, 1, p - buffer, out);
+
+    uint8_t mode = ram[0x770];
+    if (mode == 2 && last_mode != 2) victories++;
+    last_mode = mode;
+    if (mode == 1) best = std::max(best, ram[0x75f] * 4 + ram[0x75c]);
+  }
+
+  bool SetInput(BaseControlDevice *device) override {
+    NesState state;
+    if (device->GetPort() == BaseControlDevice::ConsoleInputPort) {
+      emu->GetConsoleUnsafe()->GetConsoleState((BaseState &)state, ConsoleType::Nes);
+      if (state.Ppu.Scanline != 241) return false; // a load's or a reset's own update
+      if (poll + 1 >= polls) {
+        std::lock_guard<std::mutex> lock(mutex);
+        done = true;
+        wake.notify_all();
+        return false;
+      }
+      poll++;
+      record(state);
+      uint8_t next = at(poll + 1).command;
+      if (next & 1) device->SetBit(SystemActionManager::ResetButton);
+      if (next & 2) device->SetBit(SystemActionManager::PowerButton);
+      return true;
+    }
+    if (device->GetPort() > 1) return false;
+    uint8_t pad = at(poll).pad[device->GetPort()];
+    using B = NesController::Buttons;
+    static const uint8_t buttons[8] = {B::Right, B::Left, B::Down, B::Up, B::Start, B::Select, B::B, B::A};
+    for (int i = 0; i < 8; i++) device->SetBitValue(buttons[i], pad >> i & 1);
+    return true;
+  }
+};
+
+std::vector<uint8_t> read_file(const char *path) {
+  std::vector<uint8_t> data;
+  FILE *f = fopen(path, "rb");
+  if (!f) return data;
+  uint8_t chunk[65536];
+  for (size_t n; (n = fread(chunk, 1, sizeof chunk, f)) > 0;) data.insert(data.end(), chunk, chunk + n);
+  fclose(f);
+  return data;
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  if (argc < 4) return fprintf(stderr, "usage: smb_oracle ROM INPUT.inp OUTPUT.trace [--offset N] [--ram FILE] [--frames N]\n"), 2;
+  auto recorder = std::make_shared<Recorder>();
+  long limit = -1;
+  for (int i = 4; i + 1 < argc; i += 2) {
+    if (!strcmp(argv[i], "--offset")) recorder->offset = atol(argv[i + 1]);
+    else if (!strcmp(argv[i], "--frames")) limit = atol(argv[i + 1]);
+    else if (!strcmp(argv[i], "--ram")) {
+      std::vector<uint8_t> ram = read_file(argv[i + 1]);
+      if (ram.size() != kRam) return fprintf(stderr, "%s: not 2048 bytes\n", argv[i + 1]), 1;
+      memcpy(recorder->power_on, ram.data(), kRam);
+    }
+    else return fprintf(stderr, "unknown option %s\n", argv[i]), 2;
+  }
+
+  std::vector<uint8_t> input = read_file(argv[2]);
+  if (input.size() < 8 || memcmp(input.data(), "SMBI", 4)) return fprintf(stderr, "%s: not an input file\n", argv[2]), 1;
+  uint32_t count;
+  memcpy(&count, input.data() + 4, 4);
+  if (input.size() < 8 + (size_t)count * 3) return fprintf(stderr, "%s: cut short\n", argv[2]), 1;
+  for (uint32_t i = 0; i < count; i++) {
+    const uint8_t *f = &input[8 + i * 3];
+    recorder->frames.push_back({f[0], {f[1], f[2]}});
+  }
+  recorder->polls = std::max(0L, (long)count - recorder->offset);
+  if (limit >= 0) recorder->polls = std::min(recorder->polls, limit);
+
+  recorder->out = fopen(argv[3], "wb");
+  if (!recorder->out) return perror(argv[3]), 1;
+  uint32_t polls = (uint32_t)recorder->polls;
+  memcpy(recorder->last, recorder->power_on, kRam);
+  uint8_t header[12] = {'S', 'M', 'B', 'T', 1};
+  memcpy(header + 8, &polls, 4);
+  fwrite(header, 1, sizeof header, recorder->out);
+  fwrite(recorder->power_on, 1, kRam, recorder->out);
+
+  char home[] = "/tmp/smb_oracle.XXXXXX";
+  if (!mkdtemp(home)) return perror("mkdtemp"), 1;
+  FolderUtilities::SetHomeFolder(home);
+
+  auto emu = std::make_unique<Emulator>();
+  recorder->emu = emu.get();
+  emu->Initialize(false);
+  KeyManager::SetSettings(emu->GetSettings());
+  EmulationConfig speed = {};
+  speed.EmulationSpeed = 0;
+  emu->GetSettings()->SetEmulationConfig(speed);
+  NesConfig nes = {};
+  nes.Port1.Type = nes.Port2.Type = ControllerType::NesController;
+  nes.AutoConfigureInput = false;
+  nes.EnableHdPacks = false;
+  nes.DisableGameDatabase = true;
+  nes.AllowInvalidInput = true;
+  nes.Region = ConsoleRegion::Ntsc;
+  nes.RamPowerOnState = RamState::AllZeros;
+  emu->GetSettings()->SetNesConfig(nes);
+  emu->GetNotificationManager()->RegisterNotificationListener(recorder);
+
+  auto start = std::chrono::steady_clock::now();
+  if (!emu->LoadRom(VirtualFile(std::string(argv[1])), VirtualFile())) return fprintf(stderr, "%s: cannot load\n", argv[1]), 1;
+  {
+    std::unique_lock<std::mutex> lock(recorder->mutex);
+    recorder->wake.wait(lock, [&] { return recorder->done; });
+  }
+  double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  emu->Stop(false, true, false);
+  fclose(recorder->out);
+  printf("frames %ld lag %ld busy %ld victories %ld best %d-%d fps %.0f\n", recorder->poll + 1, recorder->lags, recorder->busy,
+         recorder->victories, recorder->best / 4 + 1, recorder->best % 4 + 1, (recorder->poll + 1) / seconds);
+  fflush(stdout);
+  std::error_code ignored;
+  std::filesystem::remove_all(home, ignored);
+  _Exit(0); // the emulator's worker threads have nothing left to do
+}
