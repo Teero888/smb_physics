@@ -53,6 +53,20 @@ static bool same(const smb_world *w, long k) {
   return !memcmp(ram, theirs(k)->ram, sizeof ram);
 }
 
+/* Turns the console on at a frame of theirs and plays until both have the same
+   RAM. Returns that frame, or -1. */
+static long meet(smb_world *w, const uint8_t *power_on, long from, int *offset) {
+  for (long reach = from + 5; reach < from + 60; reach++) {
+    if (!have(reach)) break;
+    for (*offset = -3; *offset < OFFSETS - 3; ++*offset) {
+      smb_world_init(w, &rom, power_on);
+      for (long at = from + *offset; at <= reach; at++) smb_world_tick(w, &rom, input_at(at));
+      if (w->ram[0x7ff] == 0xa5 && same(w, reach)) return reach;
+    }
+  }
+  return -1;
+}
+
 int main(int argc, char **argv) {
   if (argc < 3) return fprintf(stderr, "usage: smb_follow ROM MOVIE.inp [--say] [--late-reset] < FRAMES\n"), 2;
   bool say = false;
@@ -80,26 +94,28 @@ int main(int argc, char **argv) {
 
   /* Where the two begin. */
   static smb_world w;
-  long k = -1;
   int offset = 0;
   if (!have(5)) return printf("%s: too short\n", argv[2]), 1;
-  for (int reach = 5; reach < 60 && k < 0; reach++) {
-    if (!have(reach)) break;
-    for (offset = -3; offset < OFFSETS - 3 && k < 0; offset++) {
-      smb_world_init(&w, &rom, power_on);
-      for (int t = 0; t + offset <= reach; t++) {
-        smb_world_tick(&w, &rom, input_at(t + offset));
-        if (t + offset == reach && w.ram[0x7ff] == 0xa5 && same(&w, reach)) k = reach;
-      }
-      if (k >= 0) break;
-    }
-  }
+  long k = meet(&w, power_on, 0, &offset);
   if (k < 0) return printf("%s: never the same at the start\n", argv[2]), 1;
 
   long ours_only = 0, theirs_only = 0, both = 0, ticks = 0;
   long resets = 0;
   for (k++; have(k); ) {
-    if (commands[k < length ? k : length] & 3) resets++;
+    long pressed = k - 1 + reset_at;
+    if (pressed < length && commands[pressed] & 2) { /* off and on again */
+      while (pressed + 1 < length && commands[pressed + 1] & 2) pressed++;
+      int moved;
+      long met = meet(&w, power_on, pressed + 1 - reset_at, &moved);
+      if (met < 0) {
+        printf("%s: frame %ld of %ld: differs: never the same after power; before that ", argv[2], k, length);
+        break;
+      }
+      printf("  frame %ld: power, the same again from %ld on\n", k, met);
+      k = met + 1;
+      continue;
+    }
+    if (commands[k < length ? k : length] & 1) resets++;
     /* The shortest way to the same RAM again, frame by frame if there is one. */
     static smb_world next, tried;
     int n = 0, m = 0;
