@@ -23,7 +23,7 @@ static u8 move_x(GAME, u8 object) {
 static u8 move_player_x(GAME) {
   T(6);
   u8 step = R(SPRING_STEP);
-  if (step) return T(7), step;
+  if (UNLIKELY(step)) return T(7), step;
   T(2);
   return move_x(g, PLAYER);
 }
@@ -232,6 +232,18 @@ static u8 part_outside(GAME, u8 step, u8 y, u8 entry) {
 }
 
 static u8 outside_x(GAME, u8 object) {
+  /* nearly always it is well within the screen */
+  unsigned at = (unsigned)Z(OBJ_PAGE + object) << 8 | Z(OBJ_X + object);
+  unsigned right = ((unsigned)R(RIGHT_PAGE) << 8 | R(RIGHT_X)) - at, left = ((unsigned)R(LEFT_PAGE) << 8 | R(LEFT_X)) - at;
+  if ((right & 0xffff) - 0x38 < 0x100 - 0x38 && left & 0x8000) {
+    put_return(w, sp, 0xf21d);
+    Z(4) = object;
+    Z(5) = 8;
+    Z(6) = 0x38;
+    Z(7) = (u8)left;
+    T(141);
+    return 0;
+  }
   T(5);
   Z(4) = object;
   for (u8 y = 1;; y--) {
@@ -256,11 +268,21 @@ static u8 outside_x(GAME, u8 object) {
     u8 bits = table(g, 0xf1e3, entry);
     if (bits) return T(7), bits;
     T(4);
-    if (!y) return T(6), 0;
+    if (UNLIKELY(!y)) return T(6), 0;
     T(2);
   }
 }
 static u8 outside_y(GAME, u8 object) {
+  u8 down = Z(OBJ_Y + object);
+  if (Z(OBJ_Y_PAGE + object) == 1 && (u8)(down - 1) < 0xdf) {
+    put_return(w, sp, 0xf25f);
+    Z(4) = object;
+    Z(5) = 4;
+    Z(6) = 0x20;
+    Z(7) = 0xff - down;
+    T(136);
+    return 0;
+  }
   T(5);
   Z(4) = object;
   for (u8 y = 1;; y--) {

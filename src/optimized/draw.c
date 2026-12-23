@@ -34,29 +34,14 @@ static void stack6(GAME, u8 at, u8 value) {
 /* Two tiles side by side: (0) and right; (2) down, (5) across, (3) facing,
    (4) look. Goes a row down. */
 static void draw_row(GAME, u8 at, u8 right) {
-  T(18);
+  u8 left = Z(0), look = Z(4), y = Z(2), x = Z(5);
+  bool flip = Z(3) & 2;
   Z(1) = right;
-  u8 look;
-  if (Z(3) & 2) {
-    T(18);
-    R(SPRITE_TILE + 4 + at) = Z(0);
-    R(SPRITE_TILE + at) = Z(1);
-    look = 0x40;
-  } else {
-    T(16);
-    R(SPRITE_TILE + at) = Z(0);
-    R(SPRITE_TILE + 4 + at) = Z(1);
-    look = 0;
-  }
-  T(71);
-  look |= Z(4);
-  R(SPRITE_LOOK + at) = look;
-  R(SPRITE_LOOK + 4 + at) = look;
-  R(SPRITE_Y + at) = Z(2);
-  R(SPRITE_Y + 4 + at) = Z(2);
-  R(SPRITE_X + at) = Z(5);
-  R(SPRITE_X + 4 + at) = Z(5) + 8;
-  Z(2) += 8;
+  Z(2) = y + 8;
+  look |= flip ? 0x40 : 0;
+  u8 two[8] = {y, flip ? right : left, look, x, y, flip ? left : right, look, (u8)(x + 8)};
+  memcpy(&R(SPRITES + at), two, 8);
+  T(105 + 2 * flip);
 }
 
 /* ---- hiding what is outside ---- */
@@ -82,6 +67,10 @@ static void hide_enemy_row(GAME, u8 x, u8 by) {
   fill2(g, by + table(g, ENEMY_SPRITES_AT, x), AWAY);
 }
 static void hide_outside(GAME) {
+  if (!R(ENEMY_OFFSCREEN)) {
+    w->ram[0x100 + sp] = 0;
+    return T(72);
+  }
   T(18);
   u8 x, bits = R(ENEMY_OFFSCREEN) >> 3;
   RELOAD(x);
@@ -104,7 +93,7 @@ static void hide_outside(GAME) {
   T(13);
   bits = pop(g);
   push(g, bits >> 2);
-  if (bits & 2) {
+  if (UNLIKELY(bits & 2)) {
     T(8);
     CALL(0xeb86, hide_enemy_row(g, x, 16));
   } else {
@@ -113,7 +102,7 @@ static void hide_outside(GAME) {
   T(11);
   bits = pop(g);
   push(g, bits >> 1);
-  if (bits & 1) {
+  if (UNLIKELY(bits & 1)) {
     T(8);
     CALL(0xeb90, hide_enemy_row(g, x, 8));
   } else {
@@ -121,7 +110,7 @@ static void hide_outside(GAME) {
   }
   T(8);
   bits = pop(g);
-  if (!(bits & 1)) return T(7);
+  if (LIKELY(!(bits & 1))) return T(7);
   T(14);
   CALL(0xeb97, hide_enemy_row(g, x, bits >> 1));
   if (Z(ENEMY_KIND + x) == PODOBOO) return T(7);
@@ -186,7 +175,7 @@ static void draw_hammer(GAME, u8 x) {
   R(SPRITE_LOOK + at) = value;
   R(SPRITE_LOOK + 4 + at) = value;
   RELOAD(x);
-  if (!(R(MISC_OFFSCREEN) & 0xfc)) return T(7);
+  if (LIKELY(!(R(MISC_OFFSCREEN) & 0xfc))) return T(7);
   T(20);
   Z(MISC_STATE + x) = 0;
   CALL(0xe53d, fill2(g, at, AWAY));
@@ -278,7 +267,7 @@ static void draw_power_up(GAME) {
       u8 look = (Z(FRAME) >> 1 & 3) | R(ENEMY_LOOK + 5);
       R(SPRITE_LOOK + at) = look;
       R(SPRITE_LOOK + 4 + at) = look;
-      if (kind == 1) T(1);
+      if (LIKELY(kind == 1)) T(1);
       else R(SPRITE_LOOK + 8 + at) = look, R(SPRITE_LOOK + 12 + at) = look, T(10);
       T(22);
       R(SPRITE_LOOK + 4 + at) = table(g, SPRITE_LOOK + 4, at) | 0x40;
@@ -305,7 +294,7 @@ static void draw_large_platform(GAME, u8 x) {
   } else {
     T(6);
     small = R(HARD);
-    if (!small) T(1);
+    if (LIKELY(!small)) T(1);
   }
   if (small) value = AWAY, T(2);
   T(22);
@@ -333,7 +322,7 @@ static void draw_large_platform(GAME, u8 x) {
   if (bits & 0x80) R(SPRITE_Y + 20 + at) = AWAY, T(7);
   else T(1);
   T(8);
-  if (!(R(ENEMY_OFFSCREEN) & 0x80)) return T(7);
+  if (LIKELY(!(R(ENEMY_OFFSCREEN) & 0x80))) return T(7);
   T(14);
   CALL(0xe651, fill6(g, at, AWAY));
 }
@@ -412,7 +401,7 @@ static void draw_block(GAME, u8 x) {
   T(11);
   u8 bits = R(BLOCK_OFFSCREEN);
   push(g, bits);
-  if (bits & 4) R(SPRITE_Y + 4 + at) = AWAY, R(SPRITE_Y + 12 + at) = AWAY, T(12);
+  if (UNLIKELY(bits & 4)) R(SPRITE_Y + 4 + at) = AWAY, R(SPRITE_Y + 12 + at) = AWAY, T(12);
   else T(1);
   T(4);
   (void)pop(g);
@@ -500,7 +489,7 @@ static void draw_fireball_explosion(GAME, u8 x) {
 }
 static void draw_bubble(GAME, u8 x) {
   T(7);
-  if (Z(OBJ_Y_PAGE) != 1) return T(8);
+  if (UNLIKELY(Z(OBJ_Y_PAGE) != 1)) return T(8);
   T(8);
   if (R(BUBBLE_OFFSCREEN) & 8) return T(8);
   T(42);
@@ -527,7 +516,7 @@ static u8 enemy_tiles(GAME, u8 tiles, u8 pose) {
     T(5);
     if (tiles == 0x90) {
       T(7);
-      if (Z(0xed) & 0x20) {
+      if (UNLIKELY(Z(0xed) & 0x20)) {
         T(1);
       } else {
         T(8);
@@ -573,7 +562,7 @@ static u8 enemy_tiles(GAME, u8 tiles, u8 pose) {
   }
   T(10);
   bool step = false; /* the second picture at once */
-  if (what == HAMMER_BRO) {
+  if (UNLIKELY(what == HAMMER_BRO)) {
     T(5);
     if (!Z(0xed)) {
       T(1);
@@ -592,7 +581,7 @@ static u8 enemy_tiles(GAME, u8 tiles, u8 pose) {
       u8 time = table(g, ENEMY_SLOW_TIMER, Z(OBJECT));
       if (time >= 5) return T(2), tiles;
       T(4);
-      if (tiles != 0x3c) {
+      if (LIKELY(tiles != 0x3c)) {
         T(1);
       } else {
         T(4);
@@ -603,17 +592,17 @@ static u8 enemy_tiles(GAME, u8 tiles, u8 pose) {
       }
     }
   }
-  if (!step) {
+  if (LIKELY(!step)) {
     T(7);
     if (what == GOOMBA) return T(1), tiles;
     T(4);
     if (what == 8) return T(1), tiles;
     T(4);
-    if (what == PODOBOO) return T(1), tiles;
+    if (UNLIKELY(what == PODOBOO)) return T(1), tiles;
     T(4);
-    if (what >= 0x18) return T(1), tiles;
+    if (UNLIKELY(what >= 0x18)) return T(1), tiles;
     T(6);
-    if (what == 0x15) {
+    if (UNLIKELY(what == 0x15)) {
       T(10);
       if (R(WORLD) >= 7) return T(1), tiles;
       T(10);
@@ -633,10 +622,10 @@ static void mirror_enemy(GAME, u8 at) {
   if (R(BOWSER_HALF)) return T(4);
   T(10);
   u8 what = Z(0xef), pose = Z(0xec);
-  if (what == HAMMER_BRO) return T(3);
+  if (UNLIKELY(what == HAMMER_BRO)) return T(3);
   T(5);
   bool whole = false;
-  if (what == BLOOPER) {
+  if (UNLIKELY(what == BLOOPER)) {
     T(1);
     whole = true;
   } else {
@@ -646,7 +635,7 @@ static void mirror_enemy(GAME, u8 at) {
       whole = true;
     } else {
       T(4);
-      if (what == PODOBOO) {
+      if (UNLIKELY(what == PODOBOO)) {
         T(1);
         whole = true;
       } else {
@@ -661,7 +650,7 @@ static void mirror_enemy(GAME, u8 at) {
           T(1);
         }
         T(4);
-        if (what == 0x15) R(SPRITE_LOOK + 20 + at) = 0x42, T(7);
+        if (UNLIKELY(what == 0x15)) R(SPRITE_LOOK + 20 + at) = 0x42, T(7);
         else T(1);
         T(4);
         if (pose < 2) {
@@ -672,7 +661,7 @@ static void mirror_enemy(GAME, u8 at) {
       }
     }
   }
-  if (whole) {
+  if (LIKELY(whole)) {
     T(6);
     if (R(BOWSER_HALF)) {
       T(2);
@@ -720,7 +709,7 @@ lakitu:
     R(SPRITE_LOOK + 4 + at) = table(g, SPRITE_LOOK + 4, at) | 0x41;
   }
   T(7);
-  if (what < 0x18) return T(1);
+  if (LIKELY(what < 0x18)) return T(1);
   T(24);
   R(SPRITE_LOOK + 8 + at) = 0x82;
   R(SPRITE_LOOK + 16 + at) = 0x82;
@@ -751,10 +740,10 @@ static void draw_enemy(GAME, u8 x) {
   T(19);
   u8 state = Z(ENEMY_STATE + x), pose = state & 0x1f;
   Z(0xed) = state;
-  if (what == RETAINER) pose = 0, Z(3) = 1, what = 0x15, T(9);
+  if (UNLIKELY(what == RETAINER)) pose = 0, Z(3) = 1, what = 0x15, T(9);
   else T(1);
   T(4);
-  if (what != CANNON_BULLET) {
+  if (LIKELY(what != CANNON_BULLET)) {
     T(1);
   } else {
     T(13);
@@ -769,13 +758,13 @@ static void draw_enemy(GAME, u8 x) {
     what = 8;
   }
   T(4);
-  if (what == SPRING) pose = 3, what = table(g, 0xe878, R(SPRING_STEP)), T(10);
+  if (UNLIKELY(what == SPRING)) pose = 3, what = table(g, 0xe878, R(SPRING_STEP)), T(10);
   else T(1);
   T(13);
   Z(0xef) = what;
   Z(0xec) = pose;
   RELOAD(x);
-  if (what != PODOBOO) {
+  if (LIKELY(what != PODOBOO)) {
     T(1);
   } else {
     T(6);
@@ -812,7 +801,7 @@ static void draw_enemy(GAME, u8 x) {
   T(25);
   Z(4) |= table(g, 0xe85b, what);
   u8 tiles = table(g, 0xe840, what), half = R(BOWSER_HALF);
-  if (half) {
+  if (UNLIKELY(half)) {
     T(4);
     bool over;
     if (half == 1) {
@@ -854,7 +843,7 @@ static void draw_enemy(GAME, u8 x) {
     call_pop(g);
   }
   u8 at = table(g, ENEMY_SPRITES_AT, Z(OBJECT));
-  if (what == 8) return T(3), hide_outside(g);
+  if (UNLIKELY(what == 8)) return T(3), hide_outside(g);
   T(7);
   if (!R(ENEMY_FLIP)) {
     T(1);
@@ -866,11 +855,11 @@ static void draw_enemy(GAME, u8 x) {
       T(1);
     } else {
       T(4);
-      if (what == LAKITU) {
+      if (UNLIKELY(what == LAKITU)) {
         T(1);
       } else {
         T(4);
-        if (what >= 0x15) T(1);
+        if (UNLIKELY(what >= 0x15)) T(1);
         else to += 8, T(8);
       }
     }
@@ -965,7 +954,7 @@ static u8 still_picture(GAME, u8 row) {
 static u8 find_picture(GAME) {
   T(7);
   u8 state = Z(PLAYER_STATE), row;
-  if (state == 3) {
+  if (UNLIKELY(state == 3)) {
     T(9);
     if (!Z(OBJ_Y_SPEED)) return T(1), still_picture(g, 5);
     T(11);
@@ -973,7 +962,7 @@ static u8 find_picture(GAME) {
     return next_picture(g, row, 2);
   }
   T(4);
-  if (state == 2) {
+  if (UNLIKELY(state == 2)) {
     T(13);
     CALL(0xf036, row = for_size(g, 4));
     return current_picture(g, row);
@@ -1053,7 +1042,7 @@ static void mirror_player(GAME) {
         T(2);
       } else {
         T(4);
-        if (tiles == 0xc0) {
+        if (UNLIKELY(tiles == 0xc0)) {
           T(1);
         } else {
           T(4);
@@ -1103,7 +1092,7 @@ static void show_player(GAME, u8 tiles) {
     T(9);
     bool out = Z(0) & 1;
     Z(0) >>= 1;
-    if (out) {
+    if (UNLIKELY(out)) {
       T(6);
       CALL(0xef92, fill2(g, at, AWAY));
     } else {

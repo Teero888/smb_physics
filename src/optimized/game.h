@@ -27,6 +27,14 @@ static inline int count16(bytes16 flags) { /* how many are not 0 */
   return (int)((((half[0] & ones) + (half[1] & ones)) * ones) >> 56);
 }
 
+/* Measured on whole movies. What runs in most ticks is inlined where it is
+   used (code.h), what hardly ever runs is kept out of the way: a tick is
+   thousands of different instructions, and fetching them takes the time. */
+#define COLD __attribute__((cold, noinline))
+#define INLINE inline __attribute__((always_inline))
+#define LIKELY(x) __builtin_expect(!!(x), 1)
+#define UNLIKELY(x) __builtin_expect(!!(x), 0)
+
 /* Every routine gets the world, the ROM and how deep the stack is, under one
    name: void f(GAME, u8 x) is called with f(g, x). */
 #define UNUSED __attribute__((unused))

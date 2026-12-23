@@ -67,15 +67,15 @@ static void hop_to_count1(GAME) {
 }
 static void jump_goes_on(GAME, bool flagpole) {
   u8 volume = 0x99, sweep = 0xbc;
-  if (!flagpole) {
+  if (LIKELY(!flagpole)) {
     T(8);
     u8 count = R(SQUARE1_SFX_COUNTER);
-    if (count == 0x25) {
+    if (UNLIKELY(count == 0x25)) {
       T(7);
       volume = 0x5f, sweep = 0xf6;
     } else {
       T(5);
-      if (count != 0x20) return T(5), hop_to_count1(g);
+      if (LIKELY(count != 0x20)) return T(5), hop_to_count1(g);
       T(4);
       volume = 0x48;
     }
@@ -94,7 +94,7 @@ static void play_jump(GAME, u8 note) {
 }
 static void bump_goes_on(GAME) {
   T(8);
-  if (R(SQUARE1_SFX_COUNTER) == 6) apu(g, SQUARE1 + 1, 0xbb), T(6);
+  if (UNLIKELY(R(SQUARE1_SFX_COUNTER) == 6)) apu(g, SQUARE1 + 1, 0xbb), T(6);
   else T(1);
   T(3);
   hop_to_count1(g);
@@ -147,7 +147,7 @@ static void pipe_goes_on(GAME) {
 static void run_square1(GAME) {
   T(5);
   u8 sound = Z(SQUARE1_SOUND);
-  if (sound) {
+  if (UNLIKELY(sound)) {
     T(5);
     Z(SQUARE1_PLAYING) = sound;
     if (sound & S1_SMALL_JUMP) return T(7), play_jump(g, 0x26);
@@ -231,7 +231,7 @@ static void play_low(GAME, u8 note, u8 sweep) {
 }
 static void coin_goes_on(GAME) {
   T(8);
-  if (R(SQUARE2_SFX_COUNTER) == 0x30) apu(g, SQUARE2 + 2, 0x54), T(6);
+  if (UNLIKELY(R(SQUARE2_SFX_COUNTER) == 0x30)) apu(g, SQUARE2 + 2, 0x54), T(6);
   else T(1);
   T(3);
   count2(g);
@@ -294,13 +294,13 @@ static void play_growth(GAME, u8 length) {
 }
 static void run_square2(GAME) {
   T(7);
-  if (Z(SQUARE2_PLAYING) & S2_1UP) return T(1), life_goes_on(g);
+  if (UNLIKELY(Z(SQUARE2_PLAYING) & S2_1UP)) return T(1), life_goes_on(g);
   T(5);
   u8 sound = Z(SQUARE2_SOUND);
-  if (sound) {
+  if (UNLIKELY(sound)) {
     T(5);
     Z(SQUARE2_PLAYING) = sound;
-    if (sound & S2_BOWSER_FALL) {
+    if (UNLIKELY(sound & S2_BOWSER_FALL)) {
       T(14);
       R(SQUARE2_SFX_COUNTER) = 0x38;
       return play_low(g, 0x18, 0xc4);
@@ -308,17 +308,17 @@ static void run_square2(GAME) {
     T(7);
     if (sound & S2_COIN) return T(8), play_tick(g, 0x35, 0x8d);
     T(7);
-    if (sound & S2_POWER_UP_APPEARS) return T(6), play_growth(g, 0x10);
+    if (UNLIKELY(sound & S2_POWER_UP_APPEARS)) return T(6), play_growth(g, 0x10);
     T(7);
-    if (sound & S2_VINE) return T(4), play_growth(g, 0x20);
+    if (UNLIKELY(sound & S2_VINE)) return T(4), play_growth(g, 0x20);
     T(7);
-    if (sound & S2_BLAST) {
+    if (UNLIKELY(sound & S2_BLAST)) {
       T(14);
       R(SQUARE2_SFX_COUNTER) = 0x20;
       return play_blast(g, 0x5e, 0x94);
     }
     T(7);
-    if (sound & S2_TIMER_TICK) return T(5), play_tick(g, 6, 0x98);
+    if (LIKELY(sound & S2_TIMER_TICK)) return T(5), play_tick(g, 6, 0x98);
     T(7);
     if (sound & S2_POWER_UP_GRAB) {
       T(7);
@@ -333,13 +333,13 @@ static void run_square2(GAME) {
   sound = Z(SQUARE2_PLAYING);
   if (!sound) return T(7);
   T(2);
-  if (sound & S2_BOWSER_FALL) return T(1), fall_goes_on(g);
+  if (UNLIKELY(sound & S2_BOWSER_FALL)) return T(1), fall_goes_on(g);
   T(4);
   if (sound & S2_COIN) return T(4), coin_goes_on(g);
   T(4);
   if (sound & S2_POWER_UP_APPEARS) return T(2), growth_goes_on(g);
   T(4);
-  if (sound & S2_VINE) return T(2), growth_goes_on(g);
+  if (UNLIKELY(sound & S2_VINE)) return T(2), growth_goes_on(g);
   T(4);
   if (sound & S2_BLAST) return T(1), blast_goes_on(g);
   T(4);
@@ -381,7 +381,7 @@ static void flame_goes_on(GAME) {
 static void run_noise(GAME) {
   T(5);
   u8 sound = Z(NOISE_SOUND);
-  if (sound) {
+  if (UNLIKELY(sound)) {
     T(10);
     Z(NOISE_PLAYING) = sound;
     if (sound & N_BRICK) {
@@ -400,7 +400,7 @@ static void run_noise(GAME) {
   }
   T(5);
   sound = Z(NOISE_PLAYING);
-  if (!sound) return T(7);
+  if (LIKELY(!sound)) return T(7);
   T(4);
   if (sound & N_BRICK) return T(1), brick_goes_on(g);
   T(4);
@@ -425,7 +425,7 @@ static u8 split_length(GAME, u8 data, u8 *at) {
 static u8 envelope_start(GAME) {
   T(8);
   u8 start;
-  if (R(EVENT_MUSIC_PLAYING) & E_CASTLE_DONE) {
+  if (UNLIKELY(R(EVENT_MUSIC_PLAYING) & E_CASTLE_DONE)) {
     T(5);
     start = 4;
   } else {
@@ -438,7 +438,7 @@ static u8 envelope_start(GAME) {
 }
 static u8 envelope(GAME, u8 step) {
   T(8);
-  if (R(EVENT_MUSIC_PLAYING) & E_CASTLE_DONE) return T(10), table(g, 0xff96, step);
+  if (UNLIKELY(R(EVENT_MUSIC_PLAYING) & E_CASTLE_DONE)) return T(10), table(g, 0xff96, step);
   T(8);
   if (Z(AREA_MUSIC_PLAYING) & 0x7d) return T(10), table(g, 0xff9a, step);
   T(11);
@@ -453,7 +453,7 @@ static void play_drums(GAME) {
   if (--R(NOISE_COUNTER)) return T(7);
   u8 data;
   for (int tries = 0;; tries++) {
-    if (tries > 0x100) return LEAVE();
+    if (UNLIKELY(tries > 0x100)) return LEAVE();
     T(17);
     data = load(g, MUSIC_DATA, R(MUSIC_NOISE_AT)++);
     if (data) {
@@ -471,7 +471,7 @@ static void play_drums(GAME) {
   R(NOISE_COUNTER) = length;
   u8 beat = data & 0x3e, volume = 0x1c, pitch = 3, last = 0x18;
   bool silent = !beat;
-  if (silent) {
+  if (UNLIKELY(silent)) {
     T(1);
   } else {
     T(4);
@@ -502,7 +502,7 @@ static void play_bass(GAME) {
   if (--R(TRIANGLE_COUNTER)) return T(1), play_drums(g);
   T(15);
   u8 data = music_data(g, MUSIC_TRIANGLE_AT), control = 0;
-  if (!data) {
+  if (UNLIKELY(!data)) {
     T(1);
   } else {
     T(2);
@@ -513,12 +513,12 @@ static void play_bass(GAME) {
       R(TRIANGLE_LENGTH) = length;
       apu(g, TRIANGLE, 0x1f);
       data = music_data(g, MUSIC_TRIANGLE_AT);
-      if (!data) T(1);
+      if (UNLIKELY(!data)) T(1);
     } else {
       T(1);
     }
   }
-  if (data) {
+  if (LIKELY(data)) {
     T(22);
     CALL(0xf83e, set_note3(g, data));
     u8 length = R(TRIANGLE_LENGTH);
@@ -552,10 +552,10 @@ static void play_melody1(GAME) {
   } else {
     u8 data;
     for (int tries = 0;; tries++) {
-      if (tries > 0x100) return LEAVE();
+      if (UNLIKELY(tries > 0x100)) return LEAVE();
       T(15);
       data = music_data(g, MUSIC_SQUARE1_AT);
-      if (data) break;
+      if (LIKELY(data)) break;
       T(19);
       apu(g, SQUARE1, 0x83);
       apu(g, SQUARE1 + 1, 0x94);
@@ -584,7 +584,7 @@ static void play_melody1(GAME) {
   T(5);
   if (Z(SQUARE1_PLAYING)) return T(2), play_bass(g);
   T(8);
-  if (R(EVENT_MUSIC_PLAYING) & 0x91) {
+  if (UNLIKELY(R(EVENT_MUSIC_PLAYING) & 0x91)) {
     T(1);
   } else {
     T(6);
@@ -597,7 +597,7 @@ static void play_melody1(GAME) {
   }
   T(6);
   u8 sweep = R(ALT_CONTROL);
-  if (sweep) T(1);
+  if (UNLIKELY(sweep)) T(1);
   else sweep = 0x7f, T(2);
   T(4);
   apu(g, SQUARE1 + 1, sweep);
@@ -747,7 +747,7 @@ static void play_music(GAME) {
     T(1);
   } else {
     T(8);
-    if (R(EVENT_MUSIC_PLAYING) & 0x91) {
+    if (UNLIKELY(R(EVENT_MUSIC_PLAYING) & 0x91)) {
       T(1);
     } else {
       T(6);
@@ -837,14 +837,14 @@ static void play_sound(GAME) {
   apu(g, 0x4017, 0xff);
   apu(g, CHANNELS, 0x0f);
   bool pause = R(PAUSE_MODE);
-  if (pause) {
+  if (UNLIKELY(pause)) {
     T(1);
   } else {
     T(7);
     pause = Z(PAUSE_SOUND) == 1;
-    if (!pause) T(2);
+    if (LIKELY(!pause)) T(2);
   }
-  if (pause) {
+  if (UNLIKELY(pause)) {
     run_pause(g);
   } else {
     T(32);
@@ -866,11 +866,11 @@ static void play_sound(GAME) {
     T(10);
     R(DAC_COUNTER)++;
     rises = wave < 0x30;
-    if (rises) T(1);
+    if (UNLIKELY(rises)) T(1);
   } else {
     T(1);
   }
-  if (!rises) {
+  if (LIKELY(!rises)) {
     T(4);
     if (wave) R(DAC_COUNTER)--, T(6);
     else T(1);

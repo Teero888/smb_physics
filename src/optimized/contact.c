@@ -91,7 +91,7 @@ static void find_masked_box(GAME, u8 x, u8 inside, u8 left) {
     T(1);
   } else {
     T(5);
-    if (from_left & 0xffff) mask = Z(0), T(3);
+    if (LIKELY(from_left & 0xffff)) mask = Z(0), T(3);
     else T(1);
   }
   T(13);
@@ -127,7 +127,7 @@ static bool boxes_meet(GAME, u8 a, u8 b) {
     if (low >= low2) {
       T(7);
       w->cycles += (OBJ_BOX & 0xff) + a > 0xff;
-      if (low == low2) {
+      if (UNLIKELY(low == low2)) {
         T(1);
         meet = true;
       } else {
@@ -138,18 +138,18 @@ static bool boxes_meet(GAME, u8 a, u8 b) {
           meet = true;
         } else {
           T(2);
-          if (low == high2) {
+          if (UNLIKELY(low == high2)) {
             T(1);
             meet = true;
           } else {
             T(6);
             u8 high = table(g, OBJ_BOX + 2, b);
             meet = false;
-            if (low < high) {
+            if (LIKELY(low < high)) {
               T(1);
             } else {
               T(2);
-              if (low == high) {
+              if (LIKELY(low == high)) {
                 T(1);
               } else {
                 T(10);
@@ -158,17 +158,17 @@ static bool boxes_meet(GAME, u8 a, u8 b) {
                 if (meet) T(1);
               }
             }
-            if (!meet) return T(11), false;
+            if (LIKELY(!meet)) return T(11), false;
           }
         }
       }
     } else {
       T(6);
       u8 high2 = table(g, OBJ_BOX + 2, a);
-      if (low < high2) {
+      if (LIKELY(low < high2)) {
         T(11);
         high2 = table(g, OBJ_BOX + 2, a);
-        if (high2 < table(g, OBJ_BOX, a)) {
+        if (UNLIKELY(high2 < table(g, OBJ_BOX, a))) {
           T(1);
         } else {
           T(10);
@@ -207,9 +207,9 @@ static bool meets_player(GAME, u8 box) {
 /* Whether the player is above or below what there is to touch. */
 static bool player_away(GAME) {
   T(8);
-  if (R(PLAYER_OFFSCREEN) >= 0xf0) return T(7), true;
+  if (UNLIKELY(R(PLAYER_OFFSCREEN) >= 0xf0)) return T(7), true;
   T(7);
-  if (Z(OBJ_Y_PAGE) != 1) return T(7), false; /* the last comparison's answer */
+  if (UNLIKELY(Z(OBJ_Y_PAGE) != 1)) return T(7), false; /* the last comparison's answer */
   T(11);
   return Z(OBJ_Y) >= 0xd0;
 }
@@ -404,12 +404,12 @@ static void fireball_hits(GAME) {
 static void fireball_meets_enemies(GAME, u8 x) {
   T(6);
   u8 state = Z(FIREBALL_STATE + x);
-  if (!state) {
+  if (UNLIKELY(!state)) {
     T(11);
     return;
   }
   T(4);
-  if (state & 0x80) return T(11);
+  if (UNLIKELY(state & 0x80)) return T(11);
   T(7);
   if (Z(FRAME) & 1) return T(11);
   T(14);
@@ -418,7 +418,7 @@ static void fireball_meets_enemies(GAME, u8 x) {
     T(16);
     Z(1) = (u8)i;
     push(g, box);
-    if (Z(ENEMY_STATE + i) & 0x20) {
+    if (UNLIKELY(Z(ENEMY_STATE + i) & 0x20)) {
       T(2);
       goto next;
     }
@@ -456,7 +456,7 @@ static void fireball_meets_enemies(GAME, u8 x) {
     T(23);
     bool meet;
     CALL(0xd71c, meet = boxes_meet(g, (u8)(i * 4 + 4), box));
-    if (!meet) {
+    if (LIKELY(!meet)) {
       T(1);
       goto next;
     }
@@ -479,7 +479,7 @@ static void player_meets_hammer(GAME, u8 x) {
   bool meet;
   CALL(0xd7d8, meet = meets_player(g, (u8)((x << 2) + 0x24)));
   RELOAD(x);
-  if (!meet) {
+  if (LIKELY(!meet)) {
     T(14);
     R(MISC_COLLIDED + x) = 0;
     return;
@@ -662,7 +662,7 @@ static void player_meets_enemy(GAME, u8 x) {
   bool meet;
   CALL(0xd871, meet = meets_player(g, box));
   RELOAD(x);
-  if (!meet) {
+  if (LIKELY(!meet)) {
     T(17);
     R(OBJ_COLLISION + ENEMY + x) = table(g, OBJ_COLLISION + ENEMY, x) & 0xfe;
     return;
@@ -722,7 +722,7 @@ static void enemies_meet(GAME, u8 x) {
   if (!R(AREA_KIND)) return T(7);
   T(8);
   u8 kind = Z(ENEMY_KIND + x);
-  if (kind >= 0x15) return T(10);
+  if (UNLIKELY(kind >= 0x15)) return T(10);
   T(4);
   if (kind == LAKITU) return T(10);
   T(4);
@@ -767,7 +767,7 @@ static void enemies_meet(GAME, u8 x) {
     CALL(0xda78, meet = boxes_meet(g, (u8)(i * 4 + 4), box));
     RELOAD(x);
     u8 y = Z(1);
-    if (!meet) {
+    if (LIKELY(!meet)) {
       T(14);
       R(OBJ_COLLISION + ENEMY + y) = table(g, OBJ_COLLISION + ENEMY, y) & table(g, 0xda2c, x);
       goto next;

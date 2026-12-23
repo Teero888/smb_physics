@@ -10,11 +10,11 @@ static void find_right_edge(GAME) {
 /* Builds the next two columns after 32 pixels of scrolling. */
 static void update_columns(GAME) {
   T(8);
-  if (R(UPLOAD_FROM) == 6) return T(7);
+  if (UNLIKELY(R(UPLOAD_FROM) == 6)) return T(7);
   T(6);
   if (!R(LEVEL_TASK)) {
     T(8);
-    if ((u8)(R(SCROLL_COUNT) - 0x20) & 0x80) return T(7);
+    if (LIKELY((u8)(R(SCROLL_COUNT) - 0x20) & 0x80)) return T(7);
     T(16);
     /* the comparison left a borrow if 0x20 was not reached; it was */
     R(SCROLL_COUNT) -= 0x20;
@@ -33,15 +33,15 @@ static void hold_player(GAME) {
   CALL(0xb002, bits = outside_x(g, PLAYER));
   Z(0) = bits;
   bool hold = bits & 0x80;
-  if (hold) {
+  if (UNLIKELY(hold)) {
     T(1);
   } else {
     T(9);
     side = 1;
     hold = bits & 0x20;
-    if (!hold) T(1);
+    if (LIKELY(!hold)) T(1);
   }
-  if (hold) {
+  if (UNLIKELY(hold)) {
     T(31);
     int x = table(g, LEFT_X, side) - table(g, 0xb034, side);
     Z(OBJ_X) = (u8)x;
@@ -145,7 +145,7 @@ static void apply_friction(GAME, u8 direction) {
     R(PLAYER_X_FORCE) = (u8)force;
     speed = Z(OBJ_X_SPEED) - R(FRICTION_HIGH) - (force < 0);
     Z(OBJ_X_SPEED) = speed;
-    if ((u8)(speed - R(MAX_LEFT_SPEED)) & 0x80) T(7), Z(OBJ_X_SPEED) = speed = R(MAX_LEFT_SPEED);
+    if (UNLIKELY((u8)(speed - R(MAX_LEFT_SPEED)) & 0x80)) T(7), Z(OBJ_X_SPEED) = speed = R(MAX_LEFT_SPEED);
     else T(1);
   }
   T(4);
@@ -371,7 +371,7 @@ static void start_jump(GAME) {
 /* The speeds and forces that hold now. */
 static void find_physics(GAME) {
   T(7);
-  if (Z(PLAYER_STATE) == 3) return find_climb_speed(g);
+  if (UNLIKELY(Z(PLAYER_STATE) == 3)) return find_climb_speed(g);
   T(7);
   bool jump = false;
   if (R(SPRING_STEP)) {
@@ -386,7 +386,7 @@ static void find_physics(GAME) {
       if (jump) T(1);
     }
   }
-  if (jump) {
+  if (UNLIKELY(jump)) {
     T(5);
     if (!Z(PLAYER_STATE)) {
       T(1);
@@ -406,7 +406,7 @@ static void find_physics(GAME) {
         }
       }
     }
-    if (jump) start_jump(g);
+    if (LIKELY(jump)) start_jump(g);
   } else {
     T(3);
   }
@@ -452,7 +452,7 @@ static void find_physics(GAME) {
     } else {
       T(8);
       fast = R(PLAYER_SPEED) >= 0x21;
-      if (!fast) T(1);
+      if (LIKELY(!fast)) T(1);
     }
     if (fast) Z(0)++, T(8);
   } else if (next == TIMER) {
@@ -461,7 +461,7 @@ static void find_physics(GAME) {
   }
   T(48);
   R(MAX_LEFT_SPEED) = table(g, 0xb440, y);
-  if (Z(PLAYER_TASK) == 7) y = 3, T(2);
+  if (UNLIKELY(Z(PLAYER_TASK) == 7)) y = 3, T(2);
   else T(1);
   R(MAX_RIGHT_SPEED) = table(g, 0xb443, y);
   R(FRICTION_LOW) = table(g, 0xb447, Z(0));
@@ -492,7 +492,7 @@ static void move_player(GAME) {
   if (R(SIZE_CHANGING)) return T(7);
   T(13);
   u8 state = Z(PLAYER_STATE);
-  if (state != 3) R(CLIMB_TIMER) = 0x18, T(6);
+  if (LIKELY(state != 3)) R(CLIMB_TIMER) = 0x18, T(6);
   else T(1);
   switch (jump_index(g, 0xb34e, state)) {
   case 0: return on_ground(g);
@@ -529,11 +529,11 @@ static void in_hole(GAME) {
   } else {
     T(6);
     die = !R(CLOUDS);
-    if (!die) T(1);
+    if (UNLIKELY(!die)) T(1);
   }
-  if (die) {
+  if (LIKELY(die)) {
     T(9);
-    if (Z(PLAYER_TASK) == 0x0b) {
+    if (LIKELY(Z(PLAYER_TASK) == 0x0b)) {
       T(1);
     } else {
       T(11);
@@ -543,7 +543,7 @@ static void in_hole(GAME) {
     }
   }
   T(5);
-  if ((u8)(depth - Z(7)) & 0x80) return T(7);
+  if (LIKELY((u8)(depth - Z(7)) & 0x80)) return T(7);
   T(4);
   if (die) {
     T(6);
@@ -569,21 +569,21 @@ static void run_player(GAME) {
       T(2);
     } else {
       T(7);
-      if (Z(OBJ_Y_PAGE) != 1) {
+      if (UNLIKELY(Z(OBJ_Y_PAGE) != 1)) {
         T(1);
         off = true;
       } else {
         T(7);
         off = Z(OBJ_Y) >= 0xd0;
-        if (!off) T(2);
+        if (LIKELY(!off)) T(2);
       }
     }
-    if (off) R(PADS) = 0, T(6);
+    if (UNLIKELY(off)) R(PADS) = 0, T(6);
     T(31);
     Z(AB_BUTTONS) = R(PADS) & 0xc0;
     Z(LEFT_RIGHT) = R(PADS) & 3;
     Z(UP_DOWN) = R(PADS) & 0xc;
-    if (!(Z(UP_DOWN) & 4)) {
+    if (LIKELY(!(Z(UP_DOWN) & 4))) {
       T(1);
     } else {
       T(5);
@@ -632,17 +632,17 @@ static void run_player(GAME) {
       T(1);
     } else {
       T(4);
-      if (task == 7) {
+      if (UNLIKELY(task == 7)) {
         T(1);
       } else {
         T(4);
-        if (task < 4) T(1);
+        if (UNLIKELY(task < 4)) T(1);
         else R(PLAYER_LOOK) &= 0xdf, T(10);
       }
     }
   }
   T(7);
-  if ((u8)(Z(OBJ_Y_PAGE) - 2) & 0x80) return T(7);
+  if (LIKELY((u8)(Z(OBJ_Y_PAGE) - 2) & 0x80)) return T(7);
   in_hole(g);
 }
 static void control_player(GAME, u8 buttons) {
@@ -786,7 +786,7 @@ static void player_enters(GAME) {
     if (!R(PADS_OVERRIDE)) { /* out of a pipe */
       T(15);
       CALL(0xb0a2, lower_player(g, 0xff));
-      if (Z(OBJ_Y) >= 0x91) return T(6);
+      if (LIKELY(Z(OBJ_Y) >= 0x91)) return T(6);
       T(1);
     } else {
       T(9);
@@ -812,14 +812,14 @@ static void player_enters(GAME) {
     T(8);
     u8 entrance = R(ENTRANCE);
     bool behind = entrance == 6;
-    if (behind) {
+    if (UNLIKELY(behind)) {
       T(1);
     } else {
       T(4);
       behind = entrance == 7;
-      if (!behind) T(1);
+      if (UNLIKELY(!behind)) T(1);
     }
-    if (behind) {
+    if (LIKELY(behind)) {
       T(6);
       if (!R(PLAYER_LOOK)) {
         T(5);
@@ -857,12 +857,12 @@ static void change_size(GAME) {
 static void player_changes_size(GAME) {
   T(8);
   u8 time = R(TIMERS_HELD);
-  if (time == 0xf8) {
+  if (UNLIKELY(time == 0xf8)) {
     T(3);
     return change_size(g);
   }
   T(5);
-  if (time != 0xc4) return T(7);
+  if (LIKELY(time != 0xc4)) return T(7);
   T(12);
   CALL(0xb241, back_to_play(g));
 }
@@ -875,7 +875,7 @@ static void player_is_hurt(GAME) {
     return change_size(g);
   }
   T(4);
-  if (time == 0xc8) return T(1), back_to_play(g);
+  if (UNLIKELY(time == 0xc8)) return T(1), back_to_play(g);
   T(3);
   run_player(g);
 }
@@ -941,7 +941,7 @@ static void end_level(GAME) {
     R(PLAYER_LOOK) = 0x20;
   }
   T(8);
-  if (R(FLAG_TASK) != 5) return T(8);
+  if (LIKELY(R(FLAG_TASK) != 5)) return T(8);
   T(14);
   R(LEVEL_NUMBER)++;
   if (R(LEVEL_NUMBER) != 3) {
@@ -978,11 +978,11 @@ static void run_player_task(GAME) {
 static void run_star(GAME) {
   T(7);
   u8 time = R(STAR_TIMER);
-  if (!((u8)(Z(OBJ_Y_PAGE) - 2) & 0x80)) {
+  if (UNLIKELY(!((u8)(Z(OBJ_Y_PAGE) - 2) & 0x80))) {
     T(1);
   } else {
     T(6);
-    if (!time) {
+    if (LIKELY(!time)) {
       T(7);
       CALL(0xaf64, reset_colors(g));
       return;
@@ -1002,7 +1002,7 @@ static void run_star(GAME) {
   }
   T(22);
   u8 which = Z(FRAME);
-  if (time < 8) which >>= 2, T(4);
+  if (LIKELY(time < 8)) which >>= 2, T(4);
   else T(1);
   CALL(0xaf5e, cycle_colors(g, which >> 1));
 }
@@ -1011,7 +1011,7 @@ static void run_game(GAME) {
   T(26);
   R(PADS) = table(g, PADS, R(PLAYER_NUMBER));
   CALL(0xaef3, run_player_task(g));
-  if (R(MODE_TASK) < 3) return T(6);
+  if (UNLIKELY(R(MODE_TASK) < 3)) return T(6);
   T(9);
   CALL(0xaefe, run_fireballs(g));
   for (u8 x = 0; x < 6; x++) {

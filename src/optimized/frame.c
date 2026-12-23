@@ -3,39 +3,34 @@
 /* Writes what the pointer at 0 leads to into picture memory: runs of an
    address, a length with two flags, and bytes. A zero ends them. */
 static void upload(GAME) {
+  unsigned base = pointer(g, 0);
   for (int runs = 0;; runs++) {
-    T(13);
-    u8 y = 0, a = load(g, 0, y);
-    if (!a) break;
-    if (runs > 0x100) return LEAVE();
-    T(58);
-    unsigned v = (a & 0x3fu) << 8 | load(g, 0, 1);
-    a = load(g, 0, 2);
-    push(g, (u8)(a << 1));
-    u8 control = R(PPU_CONTROL);
-    if (a & 0x80) control |= 4, T(-1);
-    else control &= 0xfb;
-    CALL(0x8ea9, (R(PPU_CONTROL) = control));
-    (void)pop(g);
-    unsigned down = control & 4 ? 32 : 1;
-    bool repeat = a & 0x40;
-    if (repeat) T(18), y = 3;
-    else T(15), y = 2;
-    unsigned left = a & 0x3f ? a & 0x3f : 0x100;
-    T((repeat ? 17 : 18) * (int)left - 1);
-    do {
-      if (!repeat) y++;
-      a = load(g, 0, y);
+    if (runs > 0x100 || !(base <= 0x700 || (base >= 0x8000 && base <= 0xff00))) return LEAVE();
+    const u8 *from = base < 0x8000 ? w->ram + base : &ROM(base);
+    unsigned low = base & 0xff;
+    if (!from[0]) break;
+    unsigned v = (from[0] & 0x3fu) << 8 | from[1], left = from[2] & 0x3f;
+    bool down = from[2] & 0x80, repeat = from[2] & 0x40;
+    if (UNLIKELY(!left)) return LEAVE();
+    w->ram[0x100 + sp] = (u8)(from[2] << 1);
+    put_return(w, sp - 1, 0x8eab);
+    R(PPU_CONTROL) = down ? R(PPU_CONTROL) | 4 : R(PPU_CONTROL) & 0xfb;
+    /* reading over the end of a page takes a cycle more */
+    unsigned length = repeat ? 4 : 3 + left, over = low + length > 0x100 ? low + length - 0x100 : 0;
+    if (UNLIKELY(repeat)) over = over > 1 ? over - 1 + left : over * left;
+    T(13 + 58 + 38 + (int)over - down + (repeat ? 18 + 17 * (int)left : 15 + 18 * (int)left) - 1);
+    const u8 *data = from + 3;
+    unsigned step = down ? 32 : 1;
+    for (unsigned i = 0; i < left; i++, v = (v + step) & 0x3fff) {
+      u8 a = repeat ? data[0] : data[i];
       if (v >= 0x3f00) w->palette[(v & 0x13) == 0x10 ? v & 0xf : v & 0x1f] = a & 0x3f;
-      else if (v >= 0x2000) w->vram[v & 0x7ff] = a;
-      v = (v + down) & 0x3fff;
-    } while (--left);
-    T(24 + 14);
-    u16 end = (u16)(pointer(g, 0) + y + 1);
-    Z(0) = (u8)end;
-    Z(1) = (u8)(end >> 8);
+      else if (LIKELY(v >= 0x2000)) w->vram[v & 0x7ff] = a;
+    }
+    base = (base + length) & 0xffff;
+    Z(0) = (u8)base;
+    Z(1) = (u8)(base >> 8);
   }
-  T(4 + 4 + 6);
+  T(13 + 4 + 4 + 6);
 }
 
 /* Both by the console: drawing is off, and it takes longer than a frame. */
@@ -65,7 +60,7 @@ static void read_pads(GAME) {
 static void pause(GAME) {
   T(8);
   u8 mode = R(MODE);
-  if (mode == 2) {
+  if (UNLIKELY(mode == 2)) {
     T(1);
   } else {
     T(4);
@@ -81,7 +76,7 @@ static void pause(GAME) {
   }
   T(9);
   u8 paused;
-  if (R(PADS) & SMB_START) {
+  if (UNLIKELY(R(PADS) & SMB_START)) {
     T(8);
     if (R(PAUSED) & 0x80) return T(7);
     T(24);
@@ -101,7 +96,7 @@ static void pause(GAME) {
 static void shuffle_sprites(GAME) {
   Z(0) = 0x28;
   u8 *places = &R(SPRITES_AT), next = R(SHUFFLE_AT), by = R(SHUFFLE_BY + next);
-  if (next > 2) return LEAVE();
+  if (UNLIKELY(next > 2)) return LEAVE();
   /* all fifteen at once; the byte behind them stays */
   bytes16 at, step = {0}, first = {0};
   step = step + by, first = first + 0x28;
@@ -160,7 +155,7 @@ static void draw_number(GAME, u8 which) {
   T(67);
   push(g, a);
   u8 kind = (u8)(a << 1), at = R(UPLOAD1_AT), row = 0x20;
-  if (!kind) row = 0x22, T(2);
+  if (UNLIKELY(!kind)) row = 0x22, T(2);
   else T(1);
   R(UPLOAD1 + at) = row;
   R(UPLOAD1 + 1 + at) = ROM(0x8ef4 + kind);
@@ -197,13 +192,13 @@ static void add_digits(GAME, u8 y) {
     for (int x = 5; x >= 0; x--, y--) {
       T(12);
       u8 digit = R(DIGIT_CHANGE + x) + table(g, TOP_SCORE, y);
-      if (digit & 0x80) {
+      if (UNLIKELY(digit & 0x80)) {
         T(13);
         R(DIGIT_CHANGE - 1 + x)--;
         digit = 9;
       } else {
         T(4);
-        if (digit >= 10) {
+        if (UNLIKELY(digit >= 10)) {
           T(15);
           digit -= 10;
           R(DIGIT_CHANGE - 1 + x)++;
@@ -266,7 +261,7 @@ static void run_timers(GAME) {
   uint64_t some = 0;
   memset(&some, 0xff, 5);
   int running = count_down(timers, ~(uint64_t)0) + count_down(timers + 8, ~(uint64_t)0);
-  if (--R(TIMERS_SLOW) & 0x80) {
+  if (UNLIKELY(--R(TIMERS_SLOW) & 0x80)) {
     R(TIMERS_SLOW) = 0x14;
     running += count_down(timers + 16, ~(uint64_t)0) + count_down(timers + 24, ~(uint64_t)0);
     memset(&some, 0, 8), memset(&some, 0xff, 4);
@@ -305,7 +300,7 @@ static int find_hit(const smb_world *restrict w, const smb_rom *restrict rom) {
   int left = sprite[3];
   for (int row = 0; row < 8; row++) {
     int line = sprite[0] + 1 + row, from = sprite[2] & 0x80 ? 7 - row : row;
-    if (line >= 240) break;
+    if (LIKELY(line >= 240)) break;
     const u8 *tile = rom->chr + ((unsigned)sprite[1] << 4 | (w->control & 8u) << 9) + from;
     u8 bits = tile[0] | tile[8];
     if (!bits) continue;
@@ -379,7 +374,7 @@ static bool run_frame(smb_world *restrict w, const smb_rom *restrict rom) {
   /* Drawing has to be on before the picture unit needs it. */
   bool on = mask & 0x18;
   int hit = -1;
-  if (on) {
+  if (LIKELY(on)) {
     if (NOW() > DOT(261, 250)) return false;
     hit = find_hit(w, rom);
   }
@@ -390,7 +385,7 @@ static bool run_frame(smb_world *restrict w, const smb_rom *restrict rom) {
   CALL(0x80e7, read_pads(g));
   CALL(0x80ea, pause(g));
   CALL(0x80ed, check_top_scores(g));
-  if (R(PAUSED) & 1) {
+  if (UNLIKELY(R(PAUSED) & 1)) {
     T(2);
   } else {
     run_timers(g);
@@ -403,11 +398,11 @@ static bool run_frame(smb_world *restrict w, const smb_rom *restrict rom) {
      picture starts, then for the new one. */
   T(6);
   if (R(SPLIT_SCREEN)) {
-    if (hit < 0) return false;
+    if (UNLIKELY(hit < 0)) return false;
     T(4);
-    if (w->hit) w->cycles += (uint64_t)(9 * reads_until(NOW() - 1, DOT(261, 0)));
+    if (LIKELY(w->hit)) w->cycles += (uint64_t)(9 * reads_until(NOW() - 1, DOT(261, 0)));
     T(4 + 8);
-    if (R(PAUSED) & 1) {
+    if (UNLIKELY(R(PAUSED) & 1)) {
       T(1);
     } else {
       T(12);
@@ -425,7 +420,7 @@ static bool run_frame(smb_world *restrict w, const smb_rom *restrict rom) {
   T(8 + 8 + 11 + 8);
   u8 across = R(SCROLL_X), down = R(SCROLL_Y), control = R(PPU_CONTROL);
   push(g, control);
-  if (R(PAUSED) & 1) {
+  if (UNLIKELY(R(PAUSED) & 1)) {
     T(1);
   } else {
     T(6);
@@ -435,7 +430,7 @@ static bool run_frame(smb_world *restrict w, const smb_rom *restrict rom) {
   /* Back to the loop, and around until the next tick. */
   T(RETURN);
   int64_t end = next + SMB_POLL_DOT - NOW();
-  if (end < 0) return false;
+  if (UNLIKELY(end < 0)) return false;
   w->cycles += (uint64_t)((end + 8) / 9 * 3);
   w->dot = (int32_t)(NOW() - next);
   rest = w->dot - SMB_POLL_DOT;
@@ -454,7 +449,7 @@ static bool run_frame(smb_world *restrict w, const smb_rom *restrict rom) {
   w->t = (u16)((control & 3) << 10 | across >> 3 | (down & 0xf8) << 2 | (down & 7) << 12);
   w->rendering = w->rendering_last = on;
   w->v = 0;
-  if (on) { /* 30 rows down and two columns on */
+  if (LIKELY(on)) { /* 30 rows down and two columns on */
     unsigned column = (w->t & 0x1fu) + 2;
     w->v = (u16)(0x800 | ((w->t & 0x400) ^ (column >> 5 << 10)) | (column & 0x1f));
   }

@@ -141,7 +141,7 @@ static u8 follow_speed(GAME, u8 x) {
   } else {
     T(13);
     Z(0) = 0x3c;
-    if (Z(ENEMY_KIND + x) != LAKITU) {
+    if (UNLIKELY(Z(ENEMY_KIND + x) != LAKITU)) {
       T(1);
     } else {
       T(8);
@@ -181,14 +181,14 @@ static u8 follow_speed(GAME, u8 x) {
       }
       T(8);
       bool turn = true;
-      if (Z(ENEMY_KIND + x) != SPINY) {
+      if (LIKELY(Z(ENEMY_KIND + x) != SPINY)) {
         T(1);
       } else {
         T(5);
         turn = !Z(OBJ_X_SPEED);
         if (!turn) T(1);
       }
-      if (turn) {
+      if (LIKELY(turn)) {
         T(6);
         if (Z(OBJ_Y_SPEED + ENEMY + x)) T(1);
         else which = 0, T(2);
@@ -868,7 +868,7 @@ static void next_frenzy(GAME, u8 x) {
     T(1);
   } else {
     T(8);
-    if (R(VINE_COUNT) != 1) return T(7);
+    if (LIKELY(R(VINE_COUNT) != 1)) return T(7);
     T(2);
     kind = VINE;
   }
@@ -905,7 +905,7 @@ again:
       T(1);
     } else { /* the last place is for power-ups */
       T(13);
-      if ((load(g, ENEMY_DATA, y + 1) & 0x3f) != 0x2e) return T(6);
+      if (LIKELY((load(g, ENEMY_DATA, y + 1) & 0x3f) != 0x2e)) return T(6);
       T(1);
     }
   }
@@ -923,7 +923,7 @@ again:
   }
   T(13);
   data = load(g, ENEMY_DATA, y);
-  if ((data & 0xf) != 0xf) {
+  if (LIKELY((data & 0xf) != 0xf)) {
     T(1);
   } else {
     T(6);
@@ -941,7 +941,7 @@ again:
   Z(OBJ_X + ENEMY + x) = load(g, ENEMY_DATA, y) & 0xf0;
   int left = Z(OBJ_PAGE + ENEMY + x) << 8 | Z(OBJ_X + ENEMY + x);
   bool entrance = false; /* data of the area a pipe leads to */
-  if (left < (R(RIGHT_PAGE) << 8 | R(RIGHT_X))) {
+  if (UNLIKELY(left < (R(RIGHT_PAGE) << 8 | R(RIGHT_X)))) {
     T(11);
     entrance = (load(g, ENEMY_DATA, y) & 0xf) == 0xe;
     if (!entrance) {
@@ -953,7 +953,7 @@ again:
     T(2);
   } else {
     T(17);
-    if ((Z(6) << 8 | Z(7)) < left) return T(2), next_frenzy(g, x);
+    if (LIKELY((Z(6) << 8 | Z(7)) < left)) return T(2), next_frenzy(g, x);
     T(27);
     Z(OBJ_Y_PAGE + ENEMY + x) = 1;
     Z(OBJ_Y + ENEMY + x) = (u8)(load(g, ENEMY_DATA, y) << 4);
@@ -974,7 +974,7 @@ again:
   }
   T(11);
   y++;
-  if (load(g, ENEMY_DATA, y) & 0x40) {
+  if (UNLIKELY(load(g, ENEMY_DATA, y) & 0x40)) {
     T(6);
     if (!R(HARD)) return T(2), skip_enemy(g, false);
   } else {
@@ -1010,7 +1010,7 @@ again:
 static void wake_up(GAME, u8 x) {
   T(6);
   u8 time = table(g, ENEMY_SLOW_TIMER, x);
-  if (time) {
+  if (LIKELY(time)) {
     T(5);
     if (time != 0x0e) return T(7);
     T(8);
@@ -1037,11 +1037,11 @@ static void enemy_walks(GAME, u8 x) {
   T(10);
   u8 state = Z(ENEMY_STATE + x), y = 0;
   bool falls = state & 0x40;
-  if (falls) {
+  if (UNLIKELY(falls)) {
     T(1);
   } else {
     T(8);
-    if (state & 0x80) {
+    if (UNLIKELY(state & 0x80)) {
       T(1);
     } else {
       T(8);
@@ -1066,13 +1066,13 @@ static void enemy_walks(GAME, u8 x) {
     T(16);
     CALL(0xca98, enemy_falls_defeated(g, x));
     state = Z(ENEMY_STATE + x);
-    if (state == 2) {
+    if (UNLIKELY(state == 2)) {
       T(4);
       move_enemy_x(g, x);
       return;
     }
     T(4);
-    if (!(state & 0x40)) {
+    if (LIKELY(!(state & 0x40))) {
       T(1);
     } else {
       T(8);
@@ -1155,7 +1155,7 @@ static void hammer_bro_moves(GAME, u8 x) {
     Z(HAMMER_BRO_JUMP_TIMER + x)--;
     if (R(ENEMY_OFFSCREEN) & 0xc) return T(2), hammer_bro_paces(g, x);
     T(6);
-    if (table(g, HAMMER_TIMER, x)) {
+    if (LIKELY(table(g, HAMMER_TIMER, x))) {
       T(2);
     } else {
       T(21);
@@ -1350,7 +1350,7 @@ static void blooper_moves(GAME, u8 x) {
   T(20);
   CALL(0xcbac, blooper_swims(g, x, carry));
   u8 top = Z(OBJ_Y + ENEMY + x) - table(g, OBJ_Y_FORCE + ENEMY, x);
-  if (top >= 0x20) Z(OBJ_Y + ENEMY + x) = top, T(4);
+  if (LIKELY(top >= 0x20)) Z(OBJ_Y + ENEMY + x) = top, T(4);
   else T(1);
   T(8);
   int left = Z(OBJ_X + ENEMY + x);
@@ -1429,7 +1429,7 @@ static void flying_cheep_moves(GAME, u8 x) {
 }
 static void lakitu_moves(GAME, u8 x) {
   T(8);
-  if (Z(ENEMY_STATE + x) & 0x20) return T(3), enemy_falls_defeated(g, x);
+  if (UNLIKELY(Z(ENEMY_STATE + x) & 0x20)) return T(3), enemy_falls_defeated(g, x);
   T(7);
   u8 speed = 0x10;
   if (Z(ENEMY_STATE + x)) {
@@ -1472,7 +1472,7 @@ static void piranha_moves(GAME, u8 x) {
     T(1);
   } else {
     T(6);
-    if (Z(ENEMY_VAR_1 + x) & 0x80) {
+    if (UNLIKELY(Z(ENEMY_VAR_1 + x) & 0x80)) {
       T(1);
     } else {
       T(8);
@@ -1481,7 +1481,7 @@ static void piranha_moves(GAME, u8 x) {
       if (distance >> 8 & 0x80) Z(0) = -Z(0), T(12);
       else T(1);
       T(7);
-      if (Z(0) < 0x21) {
+      if (LIKELY(Z(0) < 0x21)) {
         T(2);
         goto done;
       }
@@ -1575,7 +1575,7 @@ static void firebar_ball(GAME, u8 y) {
   }
   T(10);
   Z(5) = 0;
-  if (Z(OBJ_Y_PAGE) != 1) {
+  if (UNLIKELY(Z(OBJ_Y_PAGE) != 1)) {
     T(1);
     goto done;
   }
@@ -1602,7 +1602,7 @@ static void firebar_ball(GAME, u8 y) {
       T(1);
     } else {
       T(7);
-      if (Z(6) >= 0xf0) {
+      if (UNLIKELY(Z(6) >= 0xf0)) {
         T(1);
       } else {
         T(18);
@@ -1611,7 +1611,7 @@ static void firebar_ball(GAME, u8 y) {
         if (negative) T(6);
         else T(1);
         T(4);
-        if (off < 8) {
+        if (UNLIKELY(off < 8)) {
           T(1);
           break;
         }
@@ -1654,11 +1654,11 @@ static void draw_firebar_ball(GAME) {
   else off = x - R(ENEMY_SCREEN_X), T(7);
   T(4);
   u8 top = 0xf8;
-  if (off >= 0x59) {
+  if (UNLIKELY(off >= 0x59)) {
     T(6);
   } else {
     T(9);
-    if (R(ENEMY_SCREEN_Y) == 0xf8) {
+    if (UNLIKELY(R(ENEMY_SCREEN_Y) == 0xf8)) {
       T(2);
     } else {
       T(10);
@@ -1700,7 +1700,7 @@ static void run_firebar(GAME, u8 x) {
   }
   T(12);
   u8 angle = Z(ENEMY_VAR_2 + x);
-  if (Z(ENEMY_KIND + x) < 0x1f) {
+  if (LIKELY(Z(ENEMY_KIND + x) < 0x1f)) {
     T(1);
   } else {
     T(4);
@@ -1728,7 +1728,7 @@ static void run_firebar(GAME, u8 x) {
   CALL(0xcd89, firebar_ball(g, y));
   RELOAD(x);
   u8 balls = 5;
-  if (Z(ENEMY_KIND + x) >= 0x1f) balls = 11, T(2);
+  if (UNLIKELY(Z(ENEMY_KIND + x) >= 0x1f)) balls = 11, T(2);
   else T(1);
   T(8);
   Z(0xed) = balls;
@@ -1751,12 +1751,12 @@ static void run_firebar(GAME, u8 x) {
 static void drop_if_outside(GAME, u8 x) {
   T(8);
   u8 kind = Z(ENEMY_KIND + x);
-  if (kind == FLYING_CHEEP) return T(7);
+  if (UNLIKELY(kind == FLYING_CHEEP)) return T(7);
   T(12);
   /* the comparisons leave the carry that the additions start with */
   int carry = kind >= HAMMER_BRO, left = R(LEFT_X);
   bool narrow = kind == HAMMER_BRO;
-  if (narrow) {
+  if (UNLIKELY(narrow)) {
     T(1);
   } else {
     T(4);
@@ -1774,15 +1774,15 @@ static void drop_if_outside(GAME, u8 x) {
   Z(3) = (u8)right;
   Z(2) = R(RIGHT_PAGE) + (right >> 8);
   u8 low = Z(OBJ_X + ENEMY + x), high = Z(OBJ_PAGE + ENEMY + x);
-  if ((u8)(high - Z(0) - (low < Z(1))) & 0x80) {
+  if (UNLIKELY((u8)(high - Z(0) - (low < Z(1))) & 0x80)) {
     T(1);
   } else {
     T(16);
-    if ((u8)(high - Z(2) - (low < Z(3))) & 0x80) return T(7);
+    if (LIKELY((u8)(high - Z(2) - (low < Z(3))) & 0x80)) return T(7);
     T(8);
-    if (Z(ENEMY_STATE + x) == 5) return T(7);
+    if (UNLIKELY(Z(ENEMY_STATE + x) == 5)) return T(7);
     T(4);
-    if (kind == PIRANHA) return T(7);
+    if (LIKELY(kind == PIRANHA)) return T(7);
     T(4);
     if (kind == FLAGPOLE_FLAG) return T(7);
     T(4);
@@ -1843,7 +1843,7 @@ static void run_enemy(GAME, u8 x) {
   u8 active = Z(ENEMY_ACTIVE + x);
   push(g, active);
   (void)pop(g);
-  if (active & 0x80) { /* the other half of a big one */
+  if (UNLIKELY(active & 0x80)) { /* the other half of a big one */
     T(15);
     if (table(g, ENEMY_ACTIVE, active & 0xf)) return T(7);
     T(10);
@@ -1853,7 +1853,7 @@ static void run_enemy(GAME, u8 x) {
   T(6);
   if (!active) {
     T(11);
-    if ((R(LEVEL_TASK) & 7) == 7) return T(7);
+    if (UNLIKELY((R(LEVEL_TASK) & 7) == 7)) return T(7);
     T(3);
     return load_enemy(g, x);
   }

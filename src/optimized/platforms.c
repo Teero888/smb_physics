@@ -345,7 +345,7 @@ static void check_large_platform(GAME, u8 x) {
   T(8);
   bool away;
   CALL(0xdb5f, away = player_away(g));
-  if (away) {
+  if (UNLIKELY(away)) {
     T(1);
   } else {
     T(34);
@@ -370,9 +370,9 @@ static void player_meets_large(GAME, u8 x) {
   R(PLATFORM_TOUCHED + x) = 0xff;
   if (R(TIMERS_HELD)) return T(10);
   T(6);
-  if (Z(ENEMY_STATE + x) & 0x80) return T(10);
+  if (UNLIKELY(Z(ENEMY_STATE + x) & 0x80)) return T(10);
   T(8);
-  if (Z(ENEMY_KIND + x) == 0x24) {
+  if (UNLIKELY(Z(ENEMY_KIND + x) == 0x24)) {
     T(12);
     CALL(0xdb5c, check_large_platform(g, Z(ENEMY_STATE + x)));
     RELOAD(x);

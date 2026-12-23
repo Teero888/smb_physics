@@ -344,7 +344,7 @@ static void run_star_flag(GAME, u8 x) {
   T(14);
   R(FRENZY) = 0;
   u8 task = R(FLAG_TASK);
-  if (task >= 5) return T(8);
+  if (UNLIKELY(task >= 5)) return T(8);
   T(6);
   switch (jump_index(g, 0xd2e5, task)) {
   case 0: return T(6);
@@ -372,7 +372,7 @@ static void run_star_flag(GAME, u8 x) {
   }
   case 2:
     T(14);
-    if (!(R(CLOCK) | R(CLOCK + 1) | R(CLOCK + 2))) return T(1), next_flag_task(g);
+    if (UNLIKELY(!(R(CLOCK) | R(CLOCK + 1) | R(CLOCK + 2)))) return T(1), next_flag_task(g);
     T(7);
     if (Z(FRAME) & 4) Z(SQUARE2_SOUND) = S2_TIMER_TICK, T(5);
     else T(1);

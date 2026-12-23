@@ -4,21 +4,22 @@
    column's address in (6), and in (4) how far into the block the point is,
    down or across. */
 static u8 block_at(GAME, u8 across, u8 object, u8 point) {
-  T(87);
-  push(g, across);
-  Z(4) = point;
-  int left = Z(OBJ_X + object) + table(g, 0xe3b0, point);
+  if (UNLIKELY(point > 0x1b)) return LEAVE(), 0;
+  unsigned left = Z(OBJ_X + object) + ROM(0xe3b0 + point), page = (Z(OBJ_PAGE + object) + (left >> 8)) & 1;
+  u8 column = (u8)(page << 4 | (left & 0xff) >> 4), low = (u8)((column & 0xf) + ROM(0x9bdd + page));
+  u8 row = ((Z(OBJ_Y + object) + ROM(0xe3cc + point)) & 0xf0) - 0x20;
+  unsigned from = (unsigned)ROM(0x9bdf + page) << 8 | low;
+  w->ram[0x100 + sp] = across;
+  put_return(w, sp - 1, 0xe40a);
+  w->ram[0xfd + sp] = column;
   Z(5) = (u8)left;
-  u8 page = (Z(OBJ_PAGE + object) + (left >> 8)) & 1;
-  CALL(0xe408, find_column(g, page << 4 | Z(5) >> 4));
-  u8 row = ((Z(OBJ_Y + object) + table(g, 0xe3cc, point)) & 0xf0) - 0x20;
+  Z(7) = (u8)(from >> 8);
+  Z(6) = low;
   Z(2) = row;
-  u8 block = load(g, 6, row);
+  u8 block = R(from + row);
   Z(3) = block;
-  (void)pop(g);
-  if (across) Z(4) = Z(OBJ_X + object) & 0xf, T(5);
-  else Z(4) = Z(OBJ_Y + object) & 0xf, T(7);
-  T(14);
+  Z(4) = Z((across ? OBJ_X : OBJ_Y) + object) & 0xf;
+  T(87 + 41 + 14 + 7 - 2 * !!across + ((low + row) >> 8));
   return block;
 }
 static u8 block_above(GAME, u8 point) {
@@ -66,11 +67,11 @@ static bool is_climbable(GAME, u8 block) {
 }
 static bool is_coin(GAME, u8 block) {
   T(4);
-  if (block == 0xc2) {
+  if (UNLIKELY(block == 0xc2)) {
     T(1);
   } else {
     T(4);
-    if (block != 0xc3) return T(8), false;
+    if (LIKELY(block != 0xc3)) return T(8), false;
     T(1);
   }
   T(11);
@@ -79,30 +80,30 @@ static bool is_coin(GAME, u8 block) {
 }
 static bool is_hidden(GAME, u8 block) {
   T(4);
-  if (block == 0x5f) return T(7), true;
+  if (UNLIKELY(block == 0x5f)) return T(7), true;
   T(8);
   return block == 0x60;
 }
 static bool is_spring(GAME, u8 block) {
   T(4);
-  if (block == 0x67) {
+  if (UNLIKELY(block == 0x67)) {
     T(1);
   } else {
     T(6);
-    if (block != 0x68) return T(7), false;
+    if (LIKELY(block != 0x68)) return T(7), false;
   }
   T(8);
   return true;
 }
 static bool is_passable(GAME, u8 block) {
   T(4);
-  if (block == 0x26) return T(7), true;
+  if (UNLIKELY(block == 0x26)) return T(7), true;
   T(4);
-  if (block == 0xc2) return T(7), true;
+  if (UNLIKELY(block == 0xc2)) return T(7), true;
   T(4);
-  if (block == 0xc3) return T(7), true;
+  if (UNLIKELY(block == 0xc3)) return T(7), true;
   T(4);
-  if (block == 0x5f) return T(7), true;
+  if (UNLIKELY(block == 0x5f)) return T(7), true;
   T(8);
   return block == 0x60;
 }
@@ -126,7 +127,7 @@ static void stop_player(GAME) {
   } else {
     T(7);
     side = 2;
-    if (!((u8)(speed - 1) & 0x80)) {
+    if (LIKELY(!((u8)(speed - 1) & 0x80))) {
       T(1);
       goto done;
     }
@@ -239,7 +240,7 @@ static void land_on_spring(GAME, u8 block) {
   T(8);
   bool spring;
   CALL(0xdec4, spring = is_spring(g, block));
-  if (!spring) return T(7);
+  if (LIKELY(!spring)) return T(7);
   T(30);
   R(GRAVITY) = 0x70;
   R(SPRING_FORCE) = 0xf9;
@@ -248,9 +249,9 @@ static void land_on_spring(GAME, u8 block) {
 }
 static void enter_pipe(GAME) {
   T(7);
-  if (!(Z(UP_DOWN) & 4)) return T(8);
+  if (LIKELY(!(Z(UP_DOWN) & 4))) return T(8);
   T(7);
-  if (Z(0) != 0x11) return T(8);
+  if (LIKELY(Z(0) != 0x11)) return T(8);
   T(7);
   if (Z(1) != 0x10) return T(8);
   T(28);
@@ -285,16 +286,16 @@ static void meet_wall(GAME, u8 block) {
   T(8);
   bool is;
   CALL(0xdd9c, is = is_hidden(g, block));
-  if (is) return T(8);
+  if (UNLIKELY(is)) return T(8);
   T(8);
   CALL(0xdda1, is = is_climbable(g, block));
-  if (is) return T(3), grab(g, block);
+  if (UNLIKELY(is)) return T(3), grab(g, block);
   T(9);
   CALL(0xdda9, is = is_coin(g, block));
-  if (is) return T(2), take_coin(g);
+  if (UNLIKELY(is)) return T(2), take_coin(g);
   T(8);
   CALL(0xddae, is = is_spring(g, block));
-  if (is) {
+  if (UNLIKELY(is)) {
     T(6);
     if (R(SPRING_STEP)) return T(8);
     T(3);
@@ -311,7 +312,7 @@ static void meet_wall(GAME, u8 block) {
     goto stop;
   }
   T(4);
-  if (block == 0x6c) {
+  if (UNLIKELY(block == 0x6c)) {
     T(1);
   } else {
     T(4);
@@ -336,7 +337,7 @@ static void meet_wall(GAME, u8 block) {
     R(CHANGE_AREA_TIMER) = table(g, 0xde03, y);
   }
   T(7);
-  if (Z(PLAYER_TASK) == 7) return T(8);
+  if (LIKELY(Z(PLAYER_TASK) == 7)) return T(8);
   T(4);
   if (Z(PLAYER_TASK) != 8) return T(8);
   T(11);
@@ -355,14 +356,14 @@ static void meet_sides(GAME) {
     Z(0xeb) = ++y;
     u8 block;
     bool is;
-    if (Z(OBJ_Y) < 0x20) {
+    if (UNLIKELY(Z(OBJ_Y) < 0x20)) {
       T(1);
     } else {
       T(4);
-      if (Z(OBJ_Y) >= 0xe4) return T(7);
+      if (UNLIKELY(Z(OBJ_Y) >= 0xe4)) return T(7);
       T(8);
       CALL(0xdd73, block = block_beside(g, y));
-      if (!block) {
+      if (LIKELY(!block)) {
         T(1);
       } else {
         T(4);
@@ -370,7 +371,7 @@ static void meet_sides(GAME) {
           T(1);
         } else {
           T(4);
-          if (block == 0x6b) {
+          if (UNLIKELY(block == 0x6b)) {
             T(1);
           } else {
             T(8);
@@ -382,9 +383,9 @@ static void meet_sides(GAME) {
     }
     T(12);
     y = Z(0xeb) + 1;
-    if (Z(OBJ_Y) < 8) return T(7);
+    if (UNLIKELY(Z(OBJ_Y) < 8)) return T(7);
     T(4);
-    if (Z(OBJ_Y) >= 0xd0) return T(7);
+    if (UNLIKELY(Z(OBJ_Y) >= 0xd0)) return T(7);
     T(8);
     CALL(0xdd92, block = block_beside(g, y));
     if (block) return T(1), meet_wall(g, block);
@@ -398,20 +399,20 @@ static bool meet_ground(GAME, u8 block) {
   T(8);
   bool is;
   CALL(0xdd1d, is = is_climbable(g, block));
-  if (is) return T(1), true;
+  if (UNLIKELY(is)) return T(1), true;
   T(5);
-  if (Z(OBJ_Y_SPEED) & 0x80) return T(1), true;
+  if (UNLIKELY(Z(OBJ_Y_SPEED) & 0x80)) return T(1), true;
   T(4);
-  if (block == 0xc5) return T(3), take_axe(g), false;
+  if (UNLIKELY(block == 0xc5)) return T(3), take_axe(g), false;
   T(9);
   CALL(0xdd2d, is = is_hidden(g, block));
-  if (is) return T(1), true;
+  if (UNLIKELY(is)) return T(1), true;
   T(6);
   if (R(SPRING_STEP)) {
     T(1);
   } else {
     T(7);
-    if (Z(4) >= 5) {
+    if (UNLIKELY(Z(4) >= 5)) {
       T(9);
       Z(0) = Z(OBJ_DIRECTION);
       return stop_player(g), false;
@@ -437,9 +438,9 @@ static bool meet_ceiling(GAME) {
   T(8);
   bool is;
   CALL(0xdcc6, is = is_coin(g, block));
-  if (is) return T(2), true;
+  if (UNLIKELY(is)) return T(2), true;
   T(5);
-  if (!(Z(OBJ_Y_SPEED) & 0x80)) return T(1), false;
+  if (LIKELY(!(Z(OBJ_Y_SPEED) & 0x80))) return T(1), false;
   T(7);
   if (Z(4) < 4) return T(1), false;
   T(8);
@@ -472,7 +473,7 @@ static void player_meets_level(GAME) {
   T(7);
   if (Z(PLAYER_TASK) == 0x0b) return T(7);
   T(4);
-  if (Z(PLAYER_TASK) < 4) return T(7);
+  if (UNLIKELY(Z(PLAYER_TASK) < 4)) return T(7);
   T(8);
   if (R(SWIMMING)) {
     T(4);
@@ -485,15 +486,15 @@ static void player_meets_level(GAME) {
     } else {
       T(4);
       falls = Z(PLAYER_STATE) == 3;
-      if (!falls) T(1);
+      if (LIKELY(!falls)) T(1);
     }
     if (falls) Z(PLAYER_STATE) = 2, T(5);
   }
   T(7);
-  if (Z(OBJ_Y_PAGE) != 1) return T(7);
+  if (UNLIKELY(Z(OBJ_Y_PAGE) != 1)) return T(7);
   T(13);
   R(OBJ_COLLISION) = 0xff;
-  if (Z(OBJ_Y) >= 0xcf) return T(6);
+  if (UNLIKELY(Z(OBJ_Y) >= 0xcf)) return T(6);
   T(9);
   u8 size = 2;
   if (R(CROUCHING)) {
@@ -516,17 +517,17 @@ static void player_meets_level(GAME) {
   else T(1);
   T(9);
   bool coin = false;
-  if (Z(OBJ_Y) >= table(g, 0xdc62, x)) coin = meet_ceiling(g);
+  if (LIKELY(Z(OBJ_Y) >= table(g, 0xdc62, x))) coin = meet_ceiling(g);
   else T(1);
-  if (coin) goto coin;
+  if (UNLIKELY(coin)) goto coin;
 
   T(10);
-  if (Z(OBJ_Y) >= 0xcf) return T(2), meet_sides(g);
+  if (UNLIKELY(Z(OBJ_Y) >= 0xcf)) return T(2), meet_sides(g);
   T(14);
   u8 point = Z(0xeb), block, block2;
   CALL(0xdcfe, block = block_below(g, ++point));
   CALL(0xdd01, coin = is_coin(g, block));
-  if (coin) {
+  if (UNLIKELY(coin)) {
     T(1);
     goto coin;
   }
@@ -543,10 +544,10 @@ static void player_meets_level(GAME) {
     if (!block) return T(1), meet_sides(g);
     T(8);
     CALL(0xdd15, coin = is_coin(g, block));
-    if (coin) goto coin;
+    if (UNLIKELY(coin)) goto coin;
     T(1);
   }
-  if (meet_ground(g, block)) meet_sides(g);
+  if (LIKELY(meet_ground(g, block))) meet_sides(g);
   return;
 coin:
   T(3);
@@ -641,7 +642,7 @@ static void bump_enemy(GAME, u8 x) {
 }
 static void enemy_meets_wall(GAME, u8 x) {
   T(8);
-  if (Z(OBJ_Y + ENEMY + x) < 0x20) return T(7);
+  if (UNLIKELY(Z(OBJ_Y + ENEMY + x) < 0x20)) return T(7);
   T(7);
   Z(0xeb) = 2;
   for (u8 point = 0x16; point < 0x18; point++) {
@@ -652,7 +653,7 @@ static void enemy_meets_wall(GAME, u8 x) {
       T(10);
       u8 block;
       CALL(0xe112, block = block_near_enemy(g, 1, x, point));
-      if (!block) {
+      if (LIKELY(!block)) {
         T(1);
       } else {
         T(8);
@@ -670,7 +671,7 @@ static void enemy_meets_wall(GAME, u8 x) {
 /* Nothing under it, or it is in the air: red ones turn at the edge. */
 static void enemy_at_edge(GAME, u8 x) {
   T(8);
-  if (Z(ENEMY_KIND + x) != RED_KOOPA) {
+  if (LIKELY(Z(ENEMY_KIND + x) != RED_KOOPA)) {
     T(1);
   } else {
     T(6);
@@ -697,20 +698,20 @@ static void enemy_lands(GAME, u8 x) {
 }
 static void enemy_on_block(GAME, u8 x) {
   T(11);
-  if ((u8)(Z(4) - 8) >= 5) return T(1), enemy_at_edge(g, x);
+  if (UNLIKELY((u8)(Z(4) - 8) >= 5)) return T(1), enemy_at_edge(g, x);
   T(8);
   u8 state = Z(ENEMY_STATE + x);
-  if (state & 0x40) return T(1), enemy_lands(g, x);
+  if (UNLIKELY(state & 0x40)) return T(1), enemy_lands(g, x);
   T(8);
-  if (state & 0x80) return T(3), enemy_meets_wall(g, x);
+  if (UNLIKELY(state & 0x80)) return T(3), enemy_meets_wall(g, x);
   T(7);
   if (!state) return T(4), enemy_meets_wall(g, x);
   T(4);
-  if (state == 5) {
+  if (UNLIKELY(state == 5)) {
     T(1);
   } else {
     T(4);
-    if (state >= 3) return T(7);
+    if (LIKELY(state >= 3)) return T(7);
     T(8);
     if (state == 2) {
       T(10);
@@ -756,7 +757,7 @@ static void enemy_bounces(GAME, u8 x) {
   T(8);
   bool is;
   CALL(0xe163, is = in_view_y(g, x));
-  if (!is) {
+  if (UNLIKELY(!is)) {
     T(1);
     goto side;
   }
@@ -768,7 +769,7 @@ static void enemy_bounces(GAME, u8 x) {
   T(8);
   u8 block;
   CALL(0xe171, block = block_under(g, x));
-  if (!block) {
+  if (LIKELY(!block)) {
     T(1);
     goto side;
   }
@@ -793,9 +794,9 @@ static void hammer_bro_meets_level(GAME, u8 x) {
     T(1);
   } else {
     T(4);
-    if (block == 0x23) return kill_above_block(g, x);
+    if (UNLIKELY(block == 0x23)) return kill_above_block(g, x);
     T(7);
-    if (!table(g, ENEMY_TIMER, x)) {
+    if (LIKELY(!table(g, ENEMY_TIMER, x))) {
       T(19);
       Z(ENEMY_STATE + x) &= 0x88;
       CALL(0xe1a1, land_enemy(g, x));
@@ -822,15 +823,15 @@ static void enemy_meets_level(GAME, u8 x) {
     if (Z(OBJ_Y + ENEMY + x) < 0x25) return T(7);
   }
   T(4);
-  if (kind == GREEN_PARATROOPA_JUMP) return T(3), enemy_bounces(g, x);
+  if (UNLIKELY(kind == GREEN_PARATROOPA_JUMP)) return T(3), enemy_bounces(g, x);
   T(5);
-  if (kind == HAMMER_BRO) return T(3), hammer_bro_meets_level(g, x);
+  if (UNLIKELY(kind == HAMMER_BRO)) return T(3), hammer_bro_meets_level(g, x);
   T(5);
   if (kind == SPINY) {
     T(1);
   } else {
     T(4);
-    if (kind == POWER_UP) {
+    if (UNLIKELY(kind == POWER_UP)) {
       T(1);
     } else {
       T(4);
@@ -843,9 +844,9 @@ static void enemy_meets_level(GAME, u8 x) {
   if (!block) return T(3), enemy_at_edge(g, x);
   T(9);
   CALL(0xdffa, is = is_passable(g, block));
-  if (is) return T(4), enemy_at_edge(g, x);
+  if (UNLIKELY(is)) return T(4), enemy_at_edge(g, x);
   T(4);
-  if (block != 0x23) return T(1), enemy_on_block(g, x);
+  if (LIKELY(block != 0x23)) return T(1), enemy_on_block(g, x);
   T(19); /* the block is being bumped */
   store(g, 6, Z(2), 0);
   kind = Z(ENEMY_KIND + x);
@@ -864,7 +865,7 @@ static void enemy_meets_level(GAME, u8 x) {
 
 static void fireball_meets_level(GAME, u8 x) {
   T(8);
-  if (Z(OBJ_Y + FIREBALL + x) < 0x18) {
+  if (UNLIKELY(Z(OBJ_Y + FIREBALL + x) < 0x18)) {
     T(1);
     goto clear;
   }

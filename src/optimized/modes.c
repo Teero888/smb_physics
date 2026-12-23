@@ -293,17 +293,17 @@ static void run_menu(GAME) {
   T(14);
   u8 buttons = R(PADS) | R(PADS + 1);
   bool world_select = false, choose = false;
-  if (buttons == SMB_START) {
+  if (UNLIKELY(buttons == SMB_START)) {
     T(4);
     return start_game(g, buttons);
   }
   T(4);
-  if (buttons == (SMB_A | SMB_START)) {
+  if (UNLIKELY(buttons == (SMB_A | SMB_START))) {
     T(3);
     return start_game(g, buttons);
   }
   T(5);
-  if (buttons == SMB_SELECT) {
+  if (UNLIKELY(buttons == SMB_SELECT)) {
     T(1);
     choose = true;
   } else {
@@ -322,12 +322,12 @@ static void run_menu(GAME) {
       R(SELECT_TIMER) = buttons;
       bool over;
       CALL(0x8264, over = play_demo(g));
-      if (over) return T(1), reset_title(g);
+      if (UNLIKELY(over)) return T(1), reset_title(g);
       T(3);
       goto play;
     }
   }
-  if (choose) {
+  if (UNLIKELY(choose)) {
     T(6);
     if (!R(DEMO_TIMER)) return T(1), reset_title(g);
     T(12);
@@ -360,7 +360,7 @@ static void run_menu(GAME) {
 play:
   T(13);
   CALL(0x82c0, run_game(g));
-  if (Z(PLAYER_TASK) != 6) return T(8);
+  if (LIKELY(Z(PLAYER_TASK) != 6)) return T(8);
   reset_title(g);
 }
 

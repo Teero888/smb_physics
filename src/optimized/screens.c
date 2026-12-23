@@ -143,14 +143,14 @@ static void write_text(GAME, u8 text) {
   for (;;) {
     T(8);
     u8 letter = table(g, 0x8752, x);
-    if (letter == 0xff) {
+    if (UNLIKELY(letter == 0xff)) {
       T(1);
       break;
     }
     T(11);
     R(UPLOAD1 + y) = letter;
     x++;
-    if (!++y) break;
+    if (UNLIKELY(!++y)) break;
     T(1);
   }
   T(17);
@@ -399,7 +399,7 @@ static void upload_column(GAME) {
   at = Z(0) + 3;
   R(UPLOAD2 + at) = 0;
   R(UPLOAD2_AT) = at;
-  if (!(++R(VRAM_COLUMN_LOW) & 0x1f)) {
+  if (UNLIKELY(!(++R(VRAM_COLUMN_LOW) & 0x1f))) {
     T(16);
     R(VRAM_COLUMN_LOW) = 0x80;
     R(VRAM_COLUMN_HIGH) ^= 4;
@@ -440,7 +440,7 @@ static void rotate_colors(GAME) {
   if (Z(FRAME) & 7) return T(8);
   T(8);
   u8 at = R(UPLOAD1_AT);
-  if (at >= 0x31) return T(8);
+  if (UNLIKELY(at >= 0x31)) return T(8);
   T(2);
   for (int y = 0; y < 8; y++) {
     T(18);

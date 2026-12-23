@@ -48,21 +48,21 @@ static u8 draw_down(GAME, u8 block, u8 row, u8 height) {
       T(1);
     } else {
       T(4);
-      if (old == 0x17) {
+      if (UNLIKELY(old == 0x17)) {
         T(1);
         draw = false;
       } else {
         T(4);
-        if (old == 0x1a) {
+        if (UNLIKELY(old == 0x1a)) {
           T(1);
           draw = false;
         } else {
           T(4);
-          if (old == 0xc0) {
+          if (UNLIKELY(old == 0xc0)) {
             T(1);
           } else {
             T(4);
-            if (old > 0xc0) {
+            if (UNLIKELY(old > 0xc0)) {
               T(1);
               draw = false;
             } else {
@@ -78,7 +78,7 @@ static u8 draw_down(GAME, u8 block, u8 row, u8 height) {
         }
       }
     }
-    if (draw) T(5), R(COLUMN + row) = block;
+    if (LIKELY(draw)) T(5), R(COLUMN + row) = block;
     T(6);
     row++;
     if (row >= 13) return T(7), row;
@@ -721,10 +721,10 @@ static void decode_object(GAME, u8 slot, u8 y) {
   else T(4), y = table(g, LEVEL_OBJECT_AT, slot);
   T(11);
   u8 a = load(g, AREA_DATA, y);
-  if (a == 0xfd) return T(7);
+  if (UNLIKELY(a == 0xfd)) return T(7);
   T(6);
   u8 row = a & 0xf, base = 16;
-  if (row == 15) {
+  if (UNLIKELY(row == 15)) {
     T(1);
   } else {
     T(6);
@@ -746,10 +746,10 @@ static void decode_object(GAME, u8 slot, u8 y) {
       T(16);
       Z(7) = 0x22;
       y++;
-      if (!(load(g, AREA_DATA, y) & 0x40)) return T(8);
+      if (UNLIKELY(!(load(g, AREA_DATA, y) & 0x40))) return T(8);
       T(16);
       kind = load(g, AREA_DATA, y) & 0x7f;
-      if (kind == 0x4b) R(LOOP_COMMAND)++, T(6);
+      if (UNLIKELY(kind == 0x4b)) R(LOOP_COMMAND)++, T(6);
       else T(1);
       kind &= 0x3f;
     } else {
@@ -826,7 +826,7 @@ static void run_objects(GAME) {
       R(BEHIND_LEVEL) = 0;
       u8 y = R(LEVEL_DATA_AT);
       bool decode = true;
-      if (load(g, AREA_DATA, y) == 0xfd) {
+      if (UNLIKELY(load(g, AREA_DATA, y) == 0xfd)) {
         T(1);
         goto ready;
       }
@@ -846,7 +846,7 @@ static void run_objects(GAME) {
       u8 row = load(g, AREA_DATA, y) & 0xf;
       if (row == 13) {
         T(13);
-        if (load(g, AREA_DATA, y + 1) & 0x40) {
+        if (LIKELY(load(g, AREA_DATA, y + 1) & 0x40)) {
           T(1);
         } else {
           T(6);
@@ -871,7 +871,7 @@ static void run_objects(GAME) {
           T(1);
         }
       }
-      if (decode) {
+      if (LIKELY(decode)) {
         T(10);
         if (R(LEVEL_DATA_PAGE) < R(LEVEL_PAGE)) {
           T(7);
@@ -879,7 +879,7 @@ static void run_objects(GAME) {
           decode = false;
         }
       }
-      if (decode) {
+      if (LIKELY(decode)) {
       ready:
         T(9);
         CALL(0x9565, decode_object(g, slot, y));
@@ -927,7 +927,7 @@ static void draw_background(GAME) {
     }
     T(6);
     a -= 3;
-    if (a & 0x80) break;
+    if (UNLIKELY(a & 0x80)) break;
     T(1);
   }
   T(24);
@@ -967,7 +967,7 @@ static void draw_ground(GAME) {
   T(6);
   u8 kind = R(AREA_KIND), block;
   bool castle_water = false;
-  if (kind) {
+  if (LIKELY(kind)) {
     T(1);
   } else {
     T(8);
@@ -975,7 +975,7 @@ static void draw_ground(GAME) {
     if (castle_water) T(5);
     else T(1);
   }
-  if (castle_water) {
+  if (UNLIKELY(castle_water)) {
     block = 0x62;
   } else {
     T(10);

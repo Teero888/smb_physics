@@ -8,7 +8,7 @@ static void update_number(GAME, u8 which) {
   T(16);
   CALL(0xbc36, draw_numbers(g, which));
   u8 at = R(UPLOAD1_AT);
-  if (!table(g, UPLOAD1 - 6, at)) R(UPLOAD1 - 6 + at) = 0x24, T(7);
+  if (LIKELY(!table(g, UPLOAD1 - 6, at))) R(UPLOAD1 - 6 + at) = 0x24, T(7);
   else T(1);
   T(9);
 }
@@ -36,20 +36,20 @@ static void add_coin(GAME) {
 static void run_score(GAME, u8 x) {
   T(6);
   u8 kind = table(g, FLOATEY_KIND, x);
-  if (!kind) return T(7);
+  if (LIKELY(!kind)) return T(7);
   T(4);
-  if (kind >= 0x0b) R(FLOATEY_KIND + x) = kind = 0x0b, T(7);
+  if (UNLIKELY(kind >= 0x0b)) R(FLOATEY_KIND + x) = kind = 0x0b, T(7);
   else T(1);
   T(8);
   u8 time = table(g, FLOATEY_TIMER, x);
-  if (!time) {
+  if (UNLIKELY(!time)) {
     T(11);
     R(FLOATEY_KIND + x) = 0;
     return;
   }
   T(12);
   R(FLOATEY_TIMER + x)--;
-  if (time == 0x2b) {
+  if (UNLIKELY(time == 0x2b)) {
     T(4);
     if (kind == 0x0b) R(LIVES)++, Z(SQUARE2_SOUND) = S2_1UP, T(11);
     else T(1);
@@ -72,16 +72,16 @@ static void run_score(GAME, u8 x) {
       T(1);
     } else {
       T(4);
-      if (enemy == HAMMER_BRO) {
+      if (UNLIKELY(enemy == HAMMER_BRO)) {
         T(1);
         alternate = true;
       } else {
         T(4);
-        if (enemy == GREY_CHEEP) {
+        if (UNLIKELY(enemy == GREY_CHEEP)) {
           T(1);
         } else {
           T(4);
-          if (enemy == RED_CHEEP) {
+          if (UNLIKELY(enemy == RED_CHEEP)) {
             T(1);
           } else {
             T(4);
@@ -105,7 +105,7 @@ static void run_score(GAME, u8 x) {
   }
   T(8);
   u8 y = table(g, FLOATEY_Y, x);
-  if (y >= 0x18) R(FLOATEY_Y + x) = y - 1, T(7);
+  if (LIKELY(y >= 0x18)) R(FLOATEY_Y + x) = y - 1, T(7);
   else T(1);
   T(77);
   bool low = y < 0x18;
@@ -128,13 +128,13 @@ static void run_clock(GAME) {
   u8 task = Z(PLAYER_TASK);
   if (task < 8) return T(7);
   T(4);
-  if (task == 0x0b) return T(7);
+  if (UNLIKELY(task == 0x0b)) return T(7);
   T(7);
-  if (Z(OBJ_Y_PAGE) >= 2) return T(7);
+  if (UNLIKELY(Z(OBJ_Y_PAGE) >= 2)) return T(7);
   T(6);
   if (R(CLOCK_TIMER)) return T(7);
   T(14);
-  if (!(R(CLOCK) | R(CLOCK + 1) | R(CLOCK + 2))) {
+  if (UNLIKELY(!(R(CLOCK) | R(CLOCK + 1) | R(CLOCK + 2)))) {
     T(23);
     R(POWER) = 0;
     CALL(0xb79d, force_injury(g, 0));
@@ -161,7 +161,7 @@ static void run_clock(GAME) {
 static void run_fireball(GAME, u8 x) {
   T(11);
   Z(OBJECT) = x;
-  if (Z(FIREBALL_STATE + x) & 0x80) {
+  if (UNLIKELY(Z(FIREBALL_STATE + x) & 0x80)) {
     T(10);
     CALL(0xb6f3, locate_fireball(g, x));
     return draw_fireball_explosion(g, x);
@@ -194,7 +194,7 @@ static void run_fireball(GAME, u8 x) {
   CALL(0xb6d8, fireball_outside(g, x));
   CALL(0xb6db, find_fireball_box(g, x));
   CALL(0xb6de, fireball_meets_level(g, x));
-  if (R(FIREBALL_OFFSCREEN) & 0xcc) {
+  if (UNLIKELY(R(FIREBALL_OFFSCREEN) & 0xcc)) {
     T(13);
     Z(FIREBALL_STATE + x) = 0;
     return;
@@ -209,7 +209,7 @@ static void move_bubble(GAME, u8 x) {
   int fraction = table(g, 0x42c, x) - table(g, 0xb74b, Z(7));
   R(0x42c + x) = (u8)fraction;
   u8 y = Z(OBJ_Y + BUBBLE + x) - (fraction < 0);
-  if (y < 0x20) y = 0xf8, T(2);
+  if (UNLIKELY(y < 0x20)) y = 0xf8, T(2);
   else T(1);
   Z(OBJ_Y + BUBBLE + x) = y;
 }
@@ -360,7 +360,7 @@ static void run_flagpole(GAME) {
   Z(OBJECT) = x;
   if (Z(ENEMY_KIND + x) != FLAGPOLE_FLAG) return T(7);
   T(7);
-  if (Z(PLAYER_TASK) != 4) {
+  if (LIKELY(Z(PLAYER_TASK) != 4)) {
     T(4);
   } else {
     T(7);
@@ -593,9 +593,9 @@ static void run_cannons(GAME) {
     u8 x = (u8)i;
     T(3);
     Z(OBJECT) = x;
-    if (!fire_cannon(g, x)) {
+    if (LIKELY(!fire_cannon(g, x))) {
       T(8);
-      if (Z(ENEMY_KIND + x) != CANNON_BULLET) {
+      if (LIKELY(Z(ENEMY_KIND + x) != CANNON_BULLET)) {
         T(1);
       } else {
         T(12);
@@ -742,7 +742,7 @@ static bool move_coin(GAME, u8 x) {
     Z(2) = 6;
     Z(1) = 3;
     CALL(0xbbdb, apply_gravity(g, 0, MISC + x));
-    if (Z(OBJ_Y_SPEED + MISC + x) == 5) Z(MISC_STATE + x)++, T(6);
+    if (UNLIKELY(Z(OBJ_Y_SPEED + MISC + x) == 5)) Z(MISC_STATE + x)++, T(6);
     else T(1);
     return false;
   }
@@ -751,12 +751,17 @@ static bool move_coin(GAME, u8 x) {
   int left = Z(OBJ_X + MISC + x) + R(SCROLL_BY);
   Z(OBJ_X + MISC + x) = (u8)left;
   Z(OBJ_PAGE + MISC + x) += left >> 8;
-  if (Z(MISC_STATE + x) != 0x30) return T(1), false;
+  if (LIKELY(Z(MISC_STATE + x) != 0x30)) return T(1), false;
   T(9);
   Z(MISC_STATE + x) = 0;
   return true;
 }
 static void run_misc(GAME) {
+  static const u8 none[9];
+  if (!memcmp(&Z(MISC_STATE), none, 9)) {
+    Z(OBJECT) = 0;
+    return T(2 + 9 * 15 - 1 + 6);
+  }
   T(2);
   for (int i = 8; i >= 0; i--) {
     u8 x = (u8)i;
@@ -771,7 +776,7 @@ static void run_misc(GAME) {
         CALL(0xbba1, run_hammer(g, x));
       } else {
         T(1);
-        if (!move_coin(g, x)) {
+        if (LIKELY(!move_coin(g, x))) {
           T(24);
           CALL(0xbbe8, locate_misc(g, x));
           CALL(0xbbeb, misc_outside(g, x));
@@ -835,7 +840,7 @@ static void run_power_up(GAME) {
       } else {
         T(4);
         mushroom = kind == 3;
-        if (mushroom) T(1);
+        if (UNLIKELY(mushroom)) T(1);
       }
       if (mushroom) {
         T(15);
@@ -843,7 +848,7 @@ static void run_power_up(GAME) {
         CALL(0xbcad, enemy_meets_level(g, x));
       } else {
         T(4);
-        if (kind != 2) {
+        if (LIKELY(kind != 2)) {
           T(1);
         } else {
           T(15);
@@ -1046,7 +1051,7 @@ static void hit_block(GAME, u8 block) {
 static void run_block(GAME, u8 x) {
   T(6);
   u8 state = Z(BLOCK_STATE + x);
-  if (!state) {
+  if (LIKELY(!state)) {
     T(1);
     goto store;
   }
@@ -1112,7 +1117,7 @@ static void replace_bumped(GAME) {
       T(1);
     } else {
       T(6);
-      if (!table(g, BLOCK_REPLACE, x)) {
+      if (LIKELY(!table(g, BLOCK_REPLACE, x))) {
         T(1);
       } else {
         T(44);

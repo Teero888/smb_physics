@@ -26,7 +26,7 @@ void smb_world_tick(smb_world *world, const smb_rom *rom, smb_input input) {
     world->pad[0] = input.pad[0];
     world->pad[1] = input.pad[1];
     world->late_count = 0;
-    if (run_frame(world, rom)) {
+    if (LIKELY(run_frame(world, rom))) {
       COUNT(0);
       return;
     }
