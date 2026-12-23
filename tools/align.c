@@ -40,7 +40,7 @@ static frame frame_at(long i) {
 
 /* A run under way. */
 typedef struct {
-  smb_console c;
+  smb_world c;
   result r;
   long i; /* the movie's frame the next tick reads */
   int level, mode;
@@ -59,14 +59,13 @@ static void begin(run *s, long offset) {
 }
 
 static void advance(run *s, long offset, bool hold, FILE *out) {
-  smb_console *c = &s->c;
+  smb_world *c = &s->c;
   result *r = &s->r;
   frame f = frame_at(s->i);
   uint8_t command = hold ? 0 : frame_at(s->i + 1).command;
   uint8_t record[3] = {command, f.pad[0], f.pad[1]};
   if (out) fwrite(record, 1, 3, out);
-  if (command == 1) smb_console_tick_reset(c, &rom, f.pad[0], f.pad[1]);
-  else smb_console_tick(c, &rom, f.pad[0], f.pad[1]);
+  smb_console_tick(c, &rom, (smb_input){{f.pad[0], f.pad[1]}, command == 1});
   if (!c->read_pads) r->lag++;
   if (command) {
     if (command & 2) smb_console_init(c, &rom, has_ram ? power_on : NULL);
@@ -166,8 +165,7 @@ int main(int argc, char **argv) {
   if (argc != 4) return fprintf(stderr, "usage: smb_align ROM MOVIE.inp OUT.inp\n"), 2;
   size_t size;
   uint8_t *file = read_file(argv[1], &size);
-  if (!file || size != 16 + sizeof rom) return fprintf(stderr, "%s: not the ROM\n", argv[1]), 1;
-  memcpy(&rom, file + 16, sizeof rom);
+  if (!file || !smb_rom_load(&rom, file, size)) return fprintf(stderr, "%s: not the ROM\n", argv[1]), 1;
   free(file);
   file = read_file(argv[2], &size);
   if (!file || size < 8 || memcmp(file, "SMBI", 4)) return fprintf(stderr, "%s: not a movie\n", argv[2]), 1;

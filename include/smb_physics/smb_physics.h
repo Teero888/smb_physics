@@ -1,0 +1,132 @@
+#ifndef SMB_PHYSICS_H
+#define SMB_PHYSICS_H
+
+/*
+ * Super Mario Bros. (NES, NTSC cartridge) as a library. It plays the game
+ * exactly as the console does, frames the console drops included, and draws
+ * and plays nothing. The ROM is supplied by the user.
+ *
+ * There are no globals: worlds may be used from any number of threads, and an
+ * smb_rom is only read.
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The contents of the ROM file, without its header. */
+typedef struct smb_rom {
+  uint8_t prg[0x8000]; /* the processor's 0x8000 to 0xffff */
+  uint8_t chr[0x2000]; /* the tiles */
+} smb_rom;
+
+/* Buttons, as the game itself stores them. */
+enum {
+  SMB_A = 0x80,
+  SMB_B = 0x40,
+  SMB_SELECT = 0x20,
+  SMB_START = 0x10,
+  SMB_UP = 0x08,
+  SMB_DOWN = 0x04,
+  SMB_LEFT = 0x02,
+  SMB_RIGHT = 0x01,
+};
+
+typedef struct smb_input {
+  uint8_t pad[2]; /* the buttons held on each pad */
+  bool reset;     /* the console's reset button, pressed as the frame ends */
+} smb_input;
+
+/* Things a program could do that the library does not have. The game does none
+   of them; code run through its glitches might. */
+enum {
+  SMB_MISSING_DMC = 1 << 0,        /* plays a sample, which takes cycles */
+  SMB_MISSING_APU_READ = 1 << 1,   /* reads the sound unit's status */
+  SMB_MISSING_IRQ = 1 << 2,        /* lets interrupts through */
+  SMB_MISSING_PPU_ACCESS = 1 << 3, /* uses picture memory while drawing */
+  SMB_MISSING_DMA_SOURCE = 1 << 4, /* copies sprites from registers */
+};
+
+/*
+ * The whole state of the console. Plain data: copy it with an assignment.
+ *
+ * It rests between two instructions, at the first one to end after the picture
+ * reached the vertical blank. In a frame the game was too slow for, that is in
+ * the middle of its work.
+ */
+typedef struct smb_world {
+  uint8_t ram[0x800]; /* where the game keeps everything; see ram.h */
+  uint8_t oam[0x100];
+  uint8_t vram[0x800];
+  uint8_t palette[0x20];
+
+  uint64_t cycles; /* processor cycles since power-on */
+  int32_t dot;     /* the last picture dot done, from line 0 */
+  int32_t next;    /* the dot of the next event */
+  uint8_t event;   /* which one it is */
+
+  /* the processor */
+  uint16_t pc;
+  uint8_t a, x, y, sp, p;
+  uint8_t bus; /* what its bus last carried */
+  bool jammed; /* a halting instruction ran */
+  bool nmi_line, nmi_last, nmi_need, nmi_ready, nmi_active;
+  bool dma;
+  uint8_t dma_page;
+
+  /* the picture unit */
+  bool odd; /* the frame drops a dot if it draws */
+  bool vblank, no_vblank, hit;
+  uint8_t control, mask, oam_address, bus_ppu, read_buffer;
+  bool second_write;
+  uint8_t fine_x;
+  uint16_t v, t; /* the address counter and its latch */
+  bool rendering, rendering_last;
+  int32_t seen; /* the last dot that v and the fields below have gone through */
+  uint16_t shift_low, shift_high;
+  uint8_t tile_low, tile_high;
+  uint16_t tile_address;
+  bool sprite_next, sprite_now;
+  uint8_t sprite_low, sprite_high, sprite_x;
+
+  uint8_t pad[2];
+  uint8_t shift[2];
+  bool strobe;
+
+  uint8_t missing;  /* SMB_MISSING_*, since power-on */
+  bool drawn;       /* the last line was just drawn */
+  bool polled;      /* a tick just ended */
+  bool read_pads;   /* the game read the pads in the last tick: false is a lag frame */
+
+  /* What the instruction under way as the tick ended overwrote after that. */
+  uint8_t late_count, late_value[3];
+  uint16_t late_address[3];
+} smb_world;
+
+/* Takes a ROM file, with or without a header. False if it is not the NTSC
+   cartridge's. */
+bool smb_rom_load(smb_rom *rom, const void *data, size_t size);
+
+/* Powers the console on and runs it to its first vertical blank. ram (0x800
+   bytes) is what memory holds then; NULL for zeros. */
+void smb_world_init(smb_world *world, const smb_rom *rom, const uint8_t *ram);
+
+/* One video frame. */
+void smb_world_tick(smb_world *world, const smb_rom *rom, smb_input input);
+
+/* RAM (0x800 bytes) at the very dot the tick ended on, as emulators show it.
+   Differs from world->ram only in the middle of a lag frame. */
+void smb_world_ram_at_tick(const smb_world *world, uint8_t *ram);
+
+/* "reference" or "optimized". */
+const char *smb_backend(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

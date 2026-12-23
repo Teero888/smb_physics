@@ -1,7 +1,7 @@
-/* Runs the console on a recorded movie and compares every tick with what the
-   emulator recorded.
+/* Runs recorded movies and compares every tick with what the emulator recorded.
+   --console: the console instead of the backend.
 
-     smb_check_trace ROM TRACE... */
+     smb_check_trace [--console] ROM TRACE... */
 #define _POSIX_C_SOURCE 199309L
 #include "../src/common/console.h"
 
@@ -22,6 +22,9 @@ static uint8_t *read_file(const char *path, size_t *size) {
   return data;
 }
 
+static bool use_console;
+extern long smb_stats[2]; /* frames the backend ran, and gave to the console */
+
 static int check(const smb_rom *rom, const char *path) {
   size_t size;
   uint8_t *trace = read_file(path, &size);
@@ -30,9 +33,8 @@ static int check(const smb_rom *rom, const char *path) {
   const uint8_t *p = trace + 12, *end = trace + size;
   static uint8_t expected[0x800], actual[0x800];
   memcpy(expected, p, 0x800);
-  static smb_console console;
-  console.snapshot = actual;
-  smb_console_init(&console, rom, p);
+  static smb_world console;
+  smb_world_init(&console, rom, p);
   p += 0x800;
   long tick = 0, bad = 0;
   uint32_t cycles = 0;
@@ -45,6 +47,7 @@ static int check(const smb_rom *rom, const char *path) {
     p += 16;
     for (int i = 0; i < changes; i++, p += 3) expected[p[0] | p[1] << 8] = p[2];
     cycles += delta;
+    smb_world_ram_at_tick(&console, actual);
     if (memcmp(expected, actual, 0x800)) {
       printf("%s: tick %ld: RAM differs (emulator pc %04x sp %02x, console pc %04x sp %02x cycles %d):", path, tick, pc, sp,
              console.pc, console.sp, (int32_t)((uint32_t)console.cycles - cycles));
@@ -62,11 +65,14 @@ static int check(const smb_rom *rom, const char *path) {
       bad = 1;
       break;
     }
-    if (command == 1) smb_console_tick_reset(&console, rom, pad1, pad2);
-    else smb_console_tick(&console, rom, pad1, pad2);
-    if (command & 2) smb_console_init(&console, rom, trace + 12);
+    smb_input input = {{pad1, pad2}, command == 1};
+    if (use_console) smb_console_tick(&console, rom, input);
+    else smb_world_tick(&console, rom, input);
+    if (command & 2) smb_world_init(&console, rom, trace + 12);
   }
   if (!bad) printf("%s: %ld ticks match", path, tick);
+  if (!use_console) printf(" (%ld frames, %ld by the console)", smb_stats[0], smb_stats[1]);
+  smb_stats[0] = smb_stats[1] = 0;
   if (console.missing) printf("%s: missing %x", bad ? path : "", console.missing);
   printf("\n");
   free(trace);
@@ -74,12 +80,12 @@ static int check(const smb_rom *rom, const char *path) {
 }
 
 int main(int argc, char **argv) {
-  if (argc < 3) return fprintf(stderr, "usage: smb_check_trace ROM TRACE...\n"), 2;
+  if (argc > 1 && !strcmp(argv[1], "--console")) use_console = true, argv++, argc--;
+  if (argc < 3) return fprintf(stderr, "usage: smb_check_trace [--console] ROM TRACE...\n"), 2;
   size_t size;
   uint8_t *file = read_file(argv[1], &size);
   static smb_rom rom;
-  if (!file || size != 16 + sizeof rom) return fprintf(stderr, "%s: not the ROM\n", argv[1]), 1;
-  memcpy(&rom, file + 16, sizeof rom);
+  if (!file || !smb_rom_load(&rom, file, size)) return fprintf(stderr, "%s: not the ROM\n", argv[1]), 1;
   free(file);
   int bad = 0;
   struct timespec a, b;

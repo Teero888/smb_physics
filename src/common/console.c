@@ -6,7 +6,7 @@
 #define INLINE static inline __attribute__((always_inline))
 #define COLD static __attribute__((noinline))
 
-typedef smb_console C;
+typedef smb_world C;
 
 enum { FC = 1, FZ = 2, FI = 4, FD = 8, FB = 16, FU = 32, FV = 64, FN = 128 };
 
@@ -165,7 +165,6 @@ COLD void run_events(C *c, const smb_rom *rom) {
       c->drawn = true;
       break;
     case EV_POLL:
-      if (c->snapshot) memcpy(c->snapshot, c->ram, sizeof c->ram);
       c->polled = true;
       break;
     case EV_VBLANK:
@@ -407,8 +406,15 @@ INLINE void wr(C *c, const smb_rom *rom, const bool fast, int *n, uint16_t addre
     return;
   }
   cycle_begin(c, rom);
-  if (address < 0x2000) c->ram[address & 0x7ff] = value;
-  else if (address < 0x8000) write_register(c, rom, address, value);
+  if (address < 0x2000) {
+    if (UNLIKELY(c->polled) && c->late_count < 3) {
+      c->late_address[c->late_count] = address & 0x7ff;
+      c->late_value[c->late_count++] = c->ram[address & 0x7ff];
+    }
+    c->ram[address & 0x7ff] = value;
+  } else if (address < 0x8000) {
+    write_register(c, rom, address, value);
+  }
   c->bus = value;
   cycle_end(c, rom);
 }
@@ -744,6 +750,10 @@ INLINE void execute(C *c, const smb_rom *rom, const bool fast, int *n) {
 }
 
 static void step(C *c, const smb_rom *rom) {
+  if (UNLIKELY(c->nmi_ready)) {
+    interrupt(c, rom);
+    return;
+  }
   int n = 0;
   if (!c->nmi_active && !c->dma && c->dot + 9 * 3 < c->next) {
     execute(c, rom, true, &n);
@@ -751,23 +761,42 @@ static void step(C *c, const smb_rom *rom) {
   } else {
     execute(c, rom, false, &n);
   }
-  if (UNLIKELY(c->nmi_ready)) interrupt(c, rom);
 }
 
-/* Runs until an event sets the flag. */
-static void run(C *c, const smb_rom *rom, const bool *flag) {
-  c->drawn = c->polled = false;
-  while (!*flag) {
-    if (UNLIKELY(c->jammed)) {
-      cycle_begin(c, rom);
-      cycle_end(c, rom);
-    } else {
-      step(c, rom);
-    }
+void smb_console_step(C *c, const smb_rom *rom) {
+  if (UNLIKELY(c->jammed)) {
+    cycle_begin(c, rom);
+    cycle_end(c, rom);
+  } else {
+    step(c, rom);
   }
 }
 
-/* ---- power and reset ---- */
+static void run(C *c, const smb_rom *rom, const bool *flag) {
+  while (!*flag) smb_console_step(c, rom);
+}
+
+/* ---- for the backends ---- */
+
+void smb_console_elapse(C *c, const smb_rom *rom, int cycles) {
+  if (UNLIKELY(c->dma) && cycles) run_dma(c, rom, 0x8000);
+  c->cycles += (uint64_t)cycles;
+  c->dot += cycles * 3;
+  if (UNLIKELY(c->dot >= c->next)) run_events(c, rom);
+  for (int i = 0; c->nmi_active && i < cycles && i < 4; i++) sample_nmi(c);
+}
+
+uint8_t smb_console_read(C *c, const smb_rom *rom, uint16_t address) {
+  int n = 0;
+  return rd(c, rom, false, &n, address);
+}
+
+void smb_console_write(C *c, const smb_rom *rom, uint16_t address, uint8_t value) {
+  int n = 0;
+  wr(c, rom, false, &n, address, value);
+}
+
+/* ---- power, reset, ticks ---- */
 
 static void start(C *c, const smb_rom *rom) {
   c->pc = (uint16_t)(rom->prg[0x7ffd] << 8 | rom->prg[0x7ffc]);
@@ -786,6 +815,8 @@ static void start(C *c, const smb_rom *rom) {
   c->sprite_now = c->sprite_next = false;
   c->nmi_line = c->nmi_last = c->nmi_need = c->nmi_ready = c->nmi_active = false;
   c->dma = c->jammed = false;
+  c->polled = false;
+  c->late_count = 0;
   for (int i = 0; i < 8; i++) {
     cycle_begin(c, rom);
     cycle_end(c, rom);
@@ -793,9 +824,7 @@ static void start(C *c, const smb_rom *rom) {
 }
 
 void smb_console_init(C *c, const smb_rom *rom, const uint8_t *ram) {
-  uint8_t *snapshot = c->snapshot;
   memset(c, 0, sizeof *c);
-  c->snapshot = snapshot;
   if (ram) memcpy(c->ram, ram, sizeof c->ram);
   c->sp = 0xfd;
   c->p = FI;
@@ -803,20 +832,29 @@ void smb_console_init(C *c, const smb_rom *rom, const uint8_t *ram) {
   run(c, rom, &c->polled);
 }
 
-void smb_console_tick(C *c, const smb_rom *rom, uint8_t pad1, uint8_t pad2) {
-  c->pad[0] = pad1;
-  c->pad[1] = pad2;
-  c->read_pads = false;
-  run(c, rom, &c->polled);
+const bool *smb_console_begin(C *c, smb_input input) {
+  c->pad[0] = input.pad[0];
+  c->pad[1] = input.pad[1];
+  c->read_pads = c->drawn = c->polled = false;
+  c->late_count = 0;
+  return input.reset ? &c->drawn : &c->polled;
 }
 
-void smb_console_tick_reset(C *c, const smb_rom *rom, uint8_t pad1, uint8_t pad2) {
-  c->pad[0] = pad1;
-  c->pad[1] = pad2;
-  c->read_pads = false;
-  run(c, rom, &c->drawn);
+/* The button takes effect as the last line has been drawn. */
+void smb_console_end(C *c, const smb_rom *rom, smb_input input) {
+  if (!input.reset) return;
   c->sp -= 3;
   c->p |= FI;
   start(c, rom);
   run(c, rom, &c->polled);
+}
+
+void smb_console_tick(C *c, const smb_rom *rom, smb_input input) {
+  run(c, rom, smb_console_begin(c, input));
+  smb_console_end(c, rom, input);
+}
+
+void smb_world_ram_at_tick(const smb_world *world, uint8_t *ram) {
+  memcpy(ram, world->ram, sizeof world->ram);
+  for (int i = world->late_count; i-- > 0;) ram[world->late_address[i]] = world->late_value[i];
 }
