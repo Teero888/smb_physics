@@ -35,7 +35,8 @@ static bool try_frame(smb_world *world, const smb_rom *rom, const bool *flag) {
 void smb_world_tick(smb_world *world, const smb_rom *rom, smb_input input) {
   const bool *flag = smb_console_begin(world, input);
   while (!*flag) {
-    if (world->pc == INTERRUPT && !world->jammed && try_frame(world, rom, flag)) continue;
+    /* A reset keeps the registers, which only the console has right. */
+    if (world->pc == INTERRUPT && !world->jammed && !input.reset && try_frame(world, rom, flag)) continue;
     smb_console_step(world, rom);
   }
   smb_console_end(world, rom, input);

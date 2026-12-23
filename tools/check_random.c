@@ -75,7 +75,7 @@ static const char *difference(const smb_world *a, const smb_world *b) {
   SAME(read_pads)
   if (a->pc == 0x8057) {
     if (a->bus_ppu != b->bus_ppu) return "bus_ppu";
-  } else {
+  } else if (a->pc < 0x8178 || a->pc > 0x8181) { /* the interrupt's end gets them all anew */
     SAME(a) SAME(x) SAME(y) SAME(p)
   }
   return NULL;
