@@ -118,6 +118,23 @@ void smb_world_init(smb_world *world, const smb_rom *rom, const uint8_t *ram);
 /* One video frame. */
 void smb_world_tick(smb_world *world, const smb_rom *rom, smb_input input);
 
+/* What the game told the sound unit during a tick. */
+typedef struct smb_sound_write {
+  uint32_t cycle; /* processor cycles since the tick began */
+  uint8_t reg;    /* 0x00 to 0x17: the register at 0x4000 plus this */
+  uint8_t value;
+} smb_sound_write;
+
+enum { SMB_SOUND_WRITES = 256 }; /* the game makes less than half as many */
+
+typedef struct smb_sound {
+  int count;
+  smb_sound_write writes[SMB_SOUND_WRITES];
+} smb_sound;
+
+/* The same tick, with its sound. Much slower: for playing, not for searching. */
+void smb_world_tick_sound(smb_world *world, const smb_rom *rom, smb_input input, smb_sound *sound);
+
 /* RAM (0x800 bytes) at the very dot the tick ended on, as emulators show it.
    Differs from world->ram only in the middle of a lag frame. */
 void smb_world_ram_at_tick(const smb_world *world, uint8_t *ram);

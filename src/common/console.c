@@ -302,6 +302,9 @@ COLD void write_register(C *c, const smb_rom *rom, uint16_t address, uint8_t val
     }
     return;
   }
+#ifdef SMB_RECORD
+  record(c, address, value);
+#endif
   switch (address) {
   case 0x4014:
     c->dma = true;
@@ -803,8 +806,6 @@ COLD void run_fast(C *c, const smb_rom *rom) {
 
 INLINE bool is_quiet(const C *c) { return !c->nmi_active && !c->dma && !c->jammed && c->dot + LONGEST * 3 < c->next; }
 
-void smb_console_step(C *c, const smb_rom *rom) { step(c, rom); }
-
 static void run(C *c, const smb_rom *rom, const bool *flag) {
   while (!*flag) {
     if (is_quiet(c)) run_fast(c, rom);
@@ -812,7 +813,11 @@ static void run(C *c, const smb_rom *rom, const bool *flag) {
   }
 }
 
+#ifndef SMB_RECORD
+
 /* ---- for the backends ---- */
+
+void smb_console_step(C *c, const smb_rom *rom) { step(c, rom); }
 
 void smb_console_elapse(C *c, const smb_rom *rom, int cycles) {
   if (UNLIKELY(c->dma) && cycles) run_dma(c, rom, 0x8000);
@@ -834,6 +839,8 @@ void smb_console_write(C *c, const smb_rom *rom, uint16_t address, uint8_t value
   wr(c, rom, false, &r, address, value);
   c->bus = r.bus;
 }
+
+#endif
 
 /* ---- power, reset, ticks ---- */
 
@@ -893,7 +900,9 @@ void smb_console_tick(C *c, const smb_rom *rom, smb_input input) {
   smb_console_end(c, rom, input);
 }
 
+#ifndef SMB_RECORD
 void smb_world_ram_at_tick(const smb_world *world, uint8_t *ram) {
   memcpy(ram, world->ram, sizeof world->ram);
   for (int i = world->late_count; i-- > 0;) ram[world->late_address[i]] = world->late_value[i];
 }
+#endif

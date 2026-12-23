@@ -106,7 +106,16 @@ static void rollout(int number) {
       if (where < 0x160 || where >= 0x200) a.ram[where] = b.ram[where] = (uint8_t)(r >> 32);
     }
     smb_world last = b;
-    smb_world_tick(&a, &rom, input);
+    if (number % 16 == 0) { /* the tick with sound has to do the same */
+      smb_world c = a;
+      smb_sound sound;
+      smb_world_tick_sound(&c, &rom, input, &sound);
+      smb_world_tick(&a, &rom, input);
+      const char *what = difference(&a, &c);
+      if (what || (a.read_pads && !sound.count)) bad++, printf("rollout %d tick %d: %s differs with sound\n", number, i, what ? what : "nothing");
+    } else {
+      smb_world_tick(&a, &rom, input);
+    }
     smb_console_tick(&b, &rom, input);
     input.reset = false;
     const char *what = difference(&a, &b);
