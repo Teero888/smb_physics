@@ -1019,6 +1019,7 @@ void run_game(G *g) {
     T(22);
     Z(OBJECT) = x;
     CALL(0xaf05, run_enemy(g, x));
+    x = Z(OBJECT); /* a power-up always sees itself in the last slot */
     CALL(0xaf08, run_score(g, x));
   }
   T(-1);

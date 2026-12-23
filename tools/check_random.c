@@ -103,7 +103,7 @@ static void rollout(int number) {
     if (poke && draw(&state) % 40 == 0) {
       uint64_t r = draw(&state);
       unsigned where = r & 3 ? r >> 8 & 0xff : r >> 8 & 0x7ff;
-      if (where < 0x160 || where >= 0x200) a.ram[where] = b.ram[where] = (uint8_t)(r >> 32);
+      if (where < 0x160 || where >= 0x200) a.ram[where] = b.ram[where] = (uint8_t)(r >> 32 & (r >> 40 & 1 ? 0xff : 0x3f)); /* kinds are small */
     }
     smb_world last = b;
     if (number % 16 == 0) { /* the tick with sound has to do the same */
