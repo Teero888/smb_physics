@@ -9,19 +9,6 @@ enum {
   INTERRUPT_END = 0x8178, /* where run_frame stops */
 };
 
-void original(G *g, u16 pc, u8 a, u8 x, u8 y) {
-  smb_world *w = g->w;
-  smb_console_elapse(w, g->rom, g->cycles);
-  g->cycles = 0;
-  u8 sp = w->sp + 2;
-  w->pc = pc, w->a = a, w->x = x, w->y = y;
-  while (w->sp != sp) {
-    if (w->polled || w->drawn) LEAVE();
-    smb_console_step(w, g->rom);
-  }
-  w->sp -= 2;
-}
-
 #ifdef SMB_STATS /* for the tools: how many frames ran here, and how many not */
 long smb_stats[2];
 #define COUNT(which) (smb_stats[which]++)

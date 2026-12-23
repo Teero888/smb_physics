@@ -93,9 +93,6 @@ static inline void port_write(G *g, u16 address, u8 value) {
 /* The jump table behind the call at the address: where it leads. */
 u16 jump_table(G *g, u16 from, u8 index);
 
-/* Runs the original's routine, up to its return. For what has no C yet. */
-void original(G *g, u16 pc, u8 a, u8 x, u8 y);
-
 /* The whole interrupt, up to its last few instructions. */
 void run_frame(G *g);
 

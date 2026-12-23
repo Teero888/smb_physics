@@ -40,3 +40,12 @@ if(SMB_PHYSICS_TOOLS)
     target_link_libraries(smb_check_routines PRIVATE smb_physics)
   endif()
 endif()
+
+# The tests need the game, which is not here.
+set(SMB_PHYSICS_ROM "" CACHE FILEPATH "The ROM file, for the tests")
+if(SMB_PHYSICS_ROM)
+  enable_testing()
+  add_executable(smb_test_play tests/play.c)
+  target_link_libraries(smb_test_play PRIVATE smb_physics)
+  add_test(NAME play COMMAND smb_test_play "${SMB_PHYSICS_ROM}")
+endif()
