@@ -2,6 +2,7 @@
 // at every vertical blank.
 //
 //   smb_oracle ROM INPUT.inp OUTPUT.trace [--offset N] [--ram FILE] [--frames N]
+//   [--reads FILE] [--video FILE]
 //
 // The formats are described in README.md.
 #include "pch.h"
@@ -14,11 +15,13 @@
 #include <mutex>
 #define private public // the alignment is not to be had otherwise
 #include "NES/NesCpu.h"
+#include "NES/NesMemoryManager.h"
 #undef private
+#include "NES/APU/NesApu.h"
+#include "NES/BaseNesPpu.h"
 #include "NES/Input/NesController.h"
 #include "NES/NesConsole.h"
 #include "NES/NesControlManager.h"
-#include "NES/NesMemoryManager.h"
 #include "NES/NesTypes.h"
 #include "Shared/BaseControlManager.h"
 #include "Shared/EmuSettings.h"
@@ -62,9 +65,57 @@ struct Recorder : IInputProvider, INotificationListener, INesMemoryHandler {
   BaseControlDevice *device = nullptr;
   NesControlManager *control = nullptr;
 
+  // What every read of a register gave, for finding out why traces differ
+  FILE *reads = nullptr;
+  NesConsole *console = nullptr;
+
+  // Digests of what is drawn and heard, for each frame
+  FILE *video = nullptr;
+  INesMemoryHandler *sound[0x18] = {};
+  uint32_t heard = kSeed;
+  uint16_t heard_count = 0;
+  static constexpr uint32_t kSeed = 2166136261u;
+  static uint32_t digest(uint32_t hash, const void *data, size_t size) {
+    for (size_t i = 0; i < size; i++) hash = (hash ^ ((const uint8_t *)data)[i]) * 16777619u;
+    return hash;
+  }
+  void hear(uint16_t address, uint8_t value) {
+    uint32_t cycle = (uint32_t)console->GetCpu()->GetCycleCount();
+    uint8_t bytes[6] = {(uint8_t)cycle, (uint8_t)(cycle >> 8), (uint8_t)(cycle >> 16), (uint8_t)(cycle >> 24), (uint8_t)address, value};
+    heard = digest(heard, bytes, 6), heard_count++;
+  }
+  void record_video(const NesPpuState &p) {
+    uint8_t row[20];
+    uint32_t hashes[4] = {digest(kSeed, emu->GetMemory(MemoryType::NesNametableRam).Memory, 0x800),
+                          digest(kSeed, emu->GetMemory(MemoryType::NesPaletteRam).Memory, 0x20),
+                          digest(kSeed, emu->GetMemory(MemoryType::NesSpriteRam).Memory, 0x100), heard};
+    memcpy(row, hashes, 16);
+    uint16_t t = p.TmpVideoRamAddr;
+    memcpy(row + 16, &t, 2);
+    row[18] = (uint8_t)(p.ScrollX | p.Control.BackgroundPatternAddr >> 12 << 3 | p.Control.SpritePatternAddr >> 12 << 4 |
+                        p.Control.LargeSprites << 5 | p.Mask.BackgroundEnabled << 6 | p.Mask.SpritesEnabled << 7);
+    row[19] = (uint8_t)heard_count;
+    fwrite(row, 1, sizeof row, video);
+    heard = kSeed, heard_count = 0;
+  }
+
   void GetMemoryRanges(MemoryRanges &) override {}
-  uint8_t ReadRam(uint16_t address) override { return control->ReadRam(address); }
+  uint8_t ReadRam(uint16_t address) override {
+    NesPpuState ppu = {};
+    if (reads) console->GetPpu()->GetState(ppu);
+    uint8_t value = address < 0x4000    ? ((INesMemoryHandler *)console->GetPpu())->ReadRam(address)
+                    : address == 0x4015 ? console->GetApu()->ReadRam(address)
+                                        : control->ReadRam(address);
+    if (reads) fprintf(reads, "%llu %04x %02x v %04x t %04x sprite %02x hit %d overflow %d at %04x buffer %02x\n",
+                       (unsigned long long)console->GetCpu()->GetCycleCount(), address, value, ppu.VideoRamAddr, ppu.TmpVideoRamAddr,
+                       ppu.SpriteRamAddr, ppu.StatusFlags.Sprite0Hit, ppu.StatusFlags.SpriteOverflow, ppu.BusAddress & 0x3fff, ppu.MemoryReadBuffer);
+    return value;
+  }
   void WriteRam(uint16_t address, uint8_t value) override {
+    if (address != 0x4016) {
+      hear(address, value);
+      return sound[address & 0x1f]->WriteRam(address, value);
+    }
     bool high = value & 1;
     if (high && !strobe && device) hold(device, next < pads.size() ? pads[next] : 0);
     if (!high && strobe) taken.push_back(next < pads.size() ? pads[next] : 0), next++;
@@ -81,10 +132,22 @@ struct Recorder : IInputProvider, INotificationListener, INesMemoryHandler {
     if (type != ConsoleNotificationType::GameLoaded) return;
     emu->RegisterInputProvider(this);
     memcpy(emu->GetMemory(MemoryType::NesInternalRam).Memory, power_on, kRam);
-    NesConsole *console = (NesConsole *)emu->GetConsoleUnsafe();
+    console = (NesConsole *)emu->GetConsoleUnsafe();
     console->GetCpu()->_masterClock += 4 * alignment;
+    control = (NesControlManager *)console->GetControlManager();
+    if (video) {
+      for (int address = 0x4000; address < 0x4018; address++) {
+        if (address == 0x4014 || address == 0x4016) continue;
+        sound[address & 0x1f] = console->GetMemoryManager()->_ramWriteHandlers[address];
+        console->GetMemoryManager()->_ramWriteHandlers[address] = this;
+      }
+      heard = kSeed, heard_count = 0;
+    }
+    if (reads) {
+      for (int address = 0x2000; address < 0x4000; address++) console->GetMemoryManager()->RegisterReadHandler(this, address, address);
+      console->GetMemoryManager()->RegisterReadHandler(this, 0x4015, 0x4017);
+    }
     if (latches) {
-      control = (NesControlManager *)console->GetControlManager();
       console->GetMemoryManager()->RegisterWriteHandler(this, 0x4016, 0x4016);
     }
   }
@@ -125,6 +188,7 @@ struct Recorder : IInputProvider, INotificationListener, INesMemoryHandler {
     fwrite(buffer, 1, p - buffer, out);
     fwrite(taken.data(), 1, count, out);
     taken.clear();
+    if (video) record_video(state.Ppu);
 
     uint8_t mode = ram[0x770];
     if (mode == 2 && last_mode != 2) victories++;
@@ -188,6 +252,8 @@ int main(int argc, char **argv) {
   for (int i = 4; i + 1 < argc; i += 2) {
     if (!strcmp(argv[i], "--offset")) recorder->offset = atol(argv[i + 1]);
     else if (!strcmp(argv[i], "--frames")) limit = atol(argv[i + 1]);
+    else if (!strcmp(argv[i], "--video")) recorder->video = fopen(argv[i + 1], "wb");
+    else if (!strcmp(argv[i], "--reads")) recorder->reads = fopen(argv[i + 1], "w");
     else if (!strcmp(argv[i], "--ram")) {
       std::vector<uint8_t> ram = read_file(argv[i + 1]);
       if (ram.size() != kRam) return fprintf(stderr, "%s: not 2048 bytes\n", argv[i + 1]), 1;
@@ -235,6 +301,9 @@ int main(int argc, char **argv) {
   EmulationConfig speed = {};
   speed.EmulationSpeed = 0;
   emu->GetSettings()->SetEmulationConfig(speed);
+  PreferencesConfig preferences = {};
+  preferences.RewindBufferSize = 0; // its snapshots, twice a second, shift samples by a cycle
+  emu->GetSettings()->SetPreferences(preferences);
   NesConfig nes = {};
   nes.Port1.Type = nes.Port2.Type = ControllerType::NesController;
   nes.AutoConfigureInput = false;
@@ -261,6 +330,8 @@ int main(int argc, char **argv) {
   double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   emu->Stop(false, true, false);
   fclose(recorder->out);
+  if (recorder->reads) fclose(recorder->reads);
+  if (recorder->video) fclose(recorder->video);
   printf("frames %ld lag %ld busy %ld victories %ld best %d-%d fps %.0f\n", recorder->poll + 1, recorder->lags, recorder->busy,
          recorder->victories, recorder->best / 4 + 1, recorder->best % 4 + 1, (recorder->poll + 1) / seconds);
   fflush(stdout);

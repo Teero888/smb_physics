@@ -1,7 +1,9 @@
 /* Runs recorded movies and compares every tick with what the emulator recorded.
-   --console: the console instead of the backend.
+   --console: the console instead of the backend. --any: the same, with a test
+   cartridge (oracle/hardware.py). --video: also what smb_oracle --video wrote
+   for the trace, background, sprites, colors and sound.
 
-     smb_check_trace [--console] ROM TRACE... */
+     smb_check_trace [--console | --any] [--video FILE] ROM TRACE... */
 #define _POSIX_C_SOURCE 199309L
 #include "../src/common/console.h"
 
@@ -22,8 +24,36 @@ static uint8_t *read_file(const char *path, size_t *size) {
   return data;
 }
 
-static bool use_console;
+static bool use_console, use_any;
 extern long smb_stats[2]; /* frames the backend ran, and gave to the console */
+
+/* The digests smb_oracle --video writes. */
+static uint32_t digest(uint32_t hash, const void *data, size_t size) {
+  for (size_t i = 0; i < size; i++) hash = (hash ^ ((const uint8_t *)data)[i]) * 16777619u;
+  return hash;
+}
+static const char *compare_video(const smb_world *w, const smb_sound *sound, uint32_t start, const uint8_t *row) {
+  uint32_t expected[4], seed = 2166136261u, heard = seed;
+  uint16_t t;
+  memcpy(expected, row, 16), memcpy(&t, row + 16, 2);
+  for (int i = 0; i < sound->count; i++) {
+    uint32_t cycle = start + sound->writes[i].cycle;
+    uint8_t bytes[6] = {(uint8_t)cycle, (uint8_t)(cycle >> 8), (uint8_t)(cycle >> 16), (uint8_t)(cycle >> 24), sound->writes[i].reg, sound->writes[i].value};
+    heard = digest(heard, bytes, 6);
+  }
+  uint8_t flags = (uint8_t)(w->fine_x | (w->control >> 4 & 1) << 3 | (w->control >> 3 & 1) << 4 | (w->control & 0x20) | (w->mask & 0x18) << 3);
+  if (expected[0] != digest(seed, w->vram, 0x800)) return "the background";
+  uint8_t colors[0x20];
+  for (int i = 0; i < 0x20; i++) colors[i] = w->palette[i & 3 ? i : i & 0xf];
+  if (expected[1] != digest(seed, colors, 0x20)) return "the palette";
+  if (expected[2] != digest(seed, w->oam, 0x100)) return "the sprites";
+  if (t != w->t) return "the scroll position";
+  if (row[18] != flags) return "how it is drawn";
+  if (row[19] != (uint8_t)sound->count) return "how much sound";
+  if (expected[3] != heard) return "the sound";
+  return NULL;
+}
+static const char *video_path;
 
 static int check(const smb_rom *rom, const char *path) {
   size_t size;
@@ -40,6 +70,14 @@ static int check(const smb_rom *rom, const char *path) {
   smb_world_init_aligned(&console, rom, p, trace[5]);
   p += 0x800;
   long tick = 0, bad = 0;
+  size_t video_size = 0;
+  uint8_t *video = video_path ? read_file(video_path, &video_size) : NULL;
+  static smb_world loud;
+  static smb_sound sound;
+  loud = console;
+  sound.count = 0;
+  uint32_t loud_start = 0;
+  bool restarted = true; /* what was heard while starting is not known */
   uint32_t cycles = 0;
   for (; end - p >= 16; tick++) {
     uint32_t delta;
@@ -64,14 +102,32 @@ static int check(const smb_rom *rom, const char *path) {
       break;
     }
     /* The tick ends within an instruction; the console finishes it, and enters
-       the interrupt that comes with it. */
-    if ((uint32_t)console.cycles - cycles > 16) {
+       the interrupt that comes with it. Sprites being copied take longer. */
+    if ((uint32_t)console.cycles - cycles + (console.held ? 600 : 0) > (use_any ? 1200 : 16)) {
       printf("%s: tick %ld: %d cycles apart (emulator pc %04x, console pc %04x)\n", path, tick,
              (int32_t)((uint32_t)console.cycles - cycles), pc, console.pc);
       bad = 1;
       break;
     }
     smb_input input = {{pad1, pad2}, command == 1};
+    if (video && (size_t)tick * 20 + 20 <= video_size) {
+      if (restarted) {
+        sound.count = video[tick * 20 + 19];
+        memset(sound.writes, 0, sizeof sound.writes);
+      }
+      static smb_world settled;
+      settled = console;
+      smb_console_catch_up(&settled, rom);
+      const char *what = compare_video(&settled, &sound, loud_start, video + tick * 20);
+      if (what && !(restarted && !strcmp(what, "the sound"))) {
+        printf("%s: tick %ld: %s differs\n", path, tick, what);
+        bad = 1;
+        break;
+      }
+      loud_start = (uint32_t)loud.cycles;
+      smb_world_tick_full(&loud, rom, &input, 1, &sound);
+      restarted = input.reset || command & 2;
+    }
     if (full) {
       if (end - p < 16) break;
       memcpy(&changes, p + 12, 2), memcpy(&taken, p + 14, 2);
@@ -85,24 +141,29 @@ static int check(const smb_rom *rom, const char *path) {
       }
     } else if (use_console) smb_console_tick(&console, rom, input);
     else smb_world_tick(&console, rom, input);
-    if (command & 2) smb_world_init(&console, rom, trace + 12);
+    if (command & 2) smb_world_init(&console, rom, trace + 12), loud = console;
   }
   if (!bad) printf("%s: %ld ticks match", path, tick);
   if (!use_console) printf(" (%ld frames, %ld by the console)", smb_stats[0], smb_stats[1]);
   smb_stats[0] = smb_stats[1] = 0;
-  if (console.missing) printf("%s: missing %x", bad ? path : "", console.missing);
   printf("\n");
   free(trace);
+  free(video);
   return (int)bad;
 }
 
 int main(int argc, char **argv) {
   if (argc > 1 && !strcmp(argv[1], "--console")) use_console = true, argv++, argc--;
-  if (argc < 3) return fprintf(stderr, "usage: smb_check_trace [--console] ROM TRACE...\n"), 2;
+  if (argc > 1 && !strcmp(argv[1], "--any")) use_console = use_any = true, argv++, argc--;
+  if (argc > 2 && !strcmp(argv[1], "--video")) video_path = argv[2], argv += 2, argc -= 2;
+  if (argc < 3) return fprintf(stderr, "usage: smb_check_trace [--console | --any] [--video FILE] ROM TRACE...\n"), 2;
   size_t size;
   uint8_t *file = read_file(argv[1], &size);
   static smb_rom rom;
-  if (!file || !smb_rom_load(&rom, file, size)) return fprintf(stderr, "%s: not the ROM\n", argv[1]), 1;
+  if (file && use_any && size == 16 + sizeof rom.prg + sizeof rom.chr) {
+    memcpy(rom.prg, file + 16, sizeof rom.prg);
+    memcpy(rom.chr, file + 16 + sizeof rom.prg, sizeof rom.chr);
+  } else if (!file || !smb_rom_load(&rom, file, size)) return fprintf(stderr, "%s: not the ROM\n", argv[1]), 1;
   free(file);
   int bad = 0;
   struct timespec a, b;
