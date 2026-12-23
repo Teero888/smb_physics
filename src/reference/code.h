@@ -162,23 +162,24 @@ void enemy_bounces(G *g, u8 x);
 void enemy_meets_level(G *g, u8 x);
 void fireball_meets_level(G *g, u8 x);
 
-/* not here yet */
-void draw_fireball_explosion(G *g, u8 x);
-void draw_fireball(G *g, u8 x);
-void draw_bubble(G *g, u8 x);
-void draw_flag(G *g, u8 x);
-void draw_enemy(G *g, u8 x);
-void draw_vine(G *g, u8 y);
+/* draw.c */
+void fill2(G *g, u8 at, u8 value);
+void draw_vine(G *g, u8 which);
 void draw_hammer(G *g, u8 x);
+void draw_flag(G *g, u8 x);
 void draw_coin(G *g, u8 x);
 void draw_power_up(G *g);
-void draw_block(G *g, u8 x);
-void draw_chunks(G *g, u8 x);
-void draw_intro_player(G *g);
-void draw_player(G *g);
-void draw_firebar(G *g, u8 y);
-void draw_explosion(G *g, u8 a, u8 y);
 void draw_large_platform(G *g, u8 x);
 void draw_small_platform(G *g, u8 x);
+void draw_block(G *g, u8 x);
+void draw_chunks(G *g, u8 x);
+void draw_firebar(G *g, u8 at);
+void draw_fireball(G *g, u8 x);
+void draw_explosion(G *g, u8 step, u8 at);
+void draw_fireball_explosion(G *g, u8 x);
+void draw_bubble(G *g, u8 x);
+void draw_enemy(G *g, u8 x);
+void draw_intro_player(G *g);
+void draw_player(G *g);
 
 #endif

@@ -111,7 +111,7 @@ void run_score(G *g, u8 x) {
   T(77);
   bool low = y < 0x18;
   y = table(g, FLOATEY_Y, x) - 8 - low;
-  CALL(0x853c, (T(16), R(SPRITES + 4 + at) = y, R(SPRITES + at) = y));
+  CALL(0x853c, fill2(g, at, y));
   u8 left = table(g, FLOATEY_X, x);
   R(SPRITE_X + at) = left;
   R(SPRITE_X + 4 + at) = left + 8;
