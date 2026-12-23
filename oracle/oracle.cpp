@@ -113,9 +113,10 @@ struct Recorder : IInputProvider, INotificationListener {
       }
       poll++;
       record(state);
-      uint8_t next = at(poll + 1).command;
-      if (next & 1) device->SetBit(SystemActionManager::ResetButton);
-      if (next & 2) device->SetBit(SystemActionManager::PowerButton);
+      // Mesen acts on these when this frame ends.
+      uint8_t command = at(poll).command;
+      if (command & 1) device->SetBit(SystemActionManager::ResetButton);
+      if (command & 2) device->SetBit(SystemActionManager::PowerButton);
       return true;
     }
     if (device->GetPort() > 1) return false;

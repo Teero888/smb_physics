@@ -35,7 +35,7 @@ static int check(const smb_rom *rom, const char *path) {
   smb_console_init(&console, rom, p);
   p += 0x800;
   long tick = 0, bad = 0;
-  uint64_t cycles = 0;
+  uint32_t cycles = 0;
   for (; end - p >= 16; tick++) {
     uint32_t delta;
     uint16_t pc, changes;
@@ -46,8 +46,8 @@ static int check(const smb_rom *rom, const char *path) {
     for (int i = 0; i < changes; i++, p += 3) expected[p[0] | p[1] << 8] = p[2];
     cycles += delta;
     if (memcmp(expected, actual, 0x800)) {
-      printf("%s: tick %ld: RAM differs (emulator pc %04x sp %02x, console pc %04x sp %02x cycles %lld):", path, tick, pc, sp,
-             console.pc, console.sp, (long long)(console.cycles - cycles));
+      printf("%s: tick %ld: RAM differs (emulator pc %04x sp %02x, console pc %04x sp %02x cycles %d):", path, tick, pc, sp,
+             console.pc, console.sp, (int32_t)((uint32_t)console.cycles - cycles));
       for (int i = 0, n = 0; i < 0x800 && n < 12; i++)
         if (expected[i] != actual[i]) printf(" %04x:%02x/%02x", i, expected[i], actual[i]), n++;
       printf("\n");
@@ -56,17 +56,15 @@ static int check(const smb_rom *rom, const char *path) {
     }
     /* The tick ends within an instruction; the console finishes it, and enters
        the interrupt that comes with it. */
-    if (console.cycles - cycles > 16) {
-      printf("%s: tick %ld: %lld cycles apart (emulator pc %04x, console pc %04x)\n", path, tick,
-             (long long)(console.cycles - cycles), pc, console.pc);
+    if ((uint32_t)console.cycles - cycles > 16) {
+      printf("%s: tick %ld: %d cycles apart (emulator pc %04x, console pc %04x)\n", path, tick,
+             (int32_t)((uint32_t)console.cycles - cycles), pc, console.pc);
       bad = 1;
       break;
     }
-    if (command) {
-      printf("%s: tick %ld: command %d\n", path, tick, command);
-      break;
-    }
     smb_console_tick(&console, rom, pad1, pad2);
+    if (command & 2) smb_console_init(&console, rom, trace + 12);
+    else if (command & 1) smb_console_reset(&console, rom);
   }
   if (!bad) printf("%s: %ld ticks match", path, tick);
   if (console.missing) printf("%s: missing %x", bad ? path : "", console.missing);

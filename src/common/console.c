@@ -803,6 +803,7 @@ void smb_console_reset(C *c, const smb_rom *rom) {
   c->sp -= 3;
   c->p |= FI;
   start(c, rom);
+  run(c, rom);
 }
 
 void smb_console_tick(C *c, const smb_rom *rom, uint8_t pad1, uint8_t pad2) {

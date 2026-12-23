@@ -90,7 +90,8 @@ typedef struct smb_console {
    and runs it to its first tick. */
 void smb_console_init(smb_console *console, const smb_rom *rom, const uint8_t *ram);
 
-/* The reset button: pressed at the start of a tick, before running it. */
+/* The reset button, pressed between two ticks. Runs to the next tick, which is
+   when the console first draws its last line again. */
 void smb_console_reset(smb_console *console, const smb_rom *rom);
 
 /* One video frame, from one vertical blank to the next. */
