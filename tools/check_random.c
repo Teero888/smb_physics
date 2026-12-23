@@ -119,7 +119,10 @@ static void rollout(int number) {
       smb_world_tick_full(&c, &rom, &input, 1, &sound);
       smb_world_tick(&a, &rom, input);
       const char *what = difference(&a, &c);
-      if (what || (a.read_pads && !sound.count)) bad++, printf("rollout %d tick %d: %s differs with sound\n", number, i, what ? what : "nothing");
+      if (what || (a.read_pads && !sound.count)) {
+        bad++;
+        printf("rollout %d tick %d: %s differs with sound\n", number, i, what ? what : "nothing");
+      }
     } else {
       smb_world_tick(&a, &rom, input);
     }
