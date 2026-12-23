@@ -386,7 +386,7 @@ static void firework(GAME, u8 x) {
   R(FIREWORKS)--;
   u8 y = 6;
   for (int tries = 0;; tries++) {
-    if (tries > 0x100) LEAVE();
+    if (tries > 0x100) return LEAVE();
     T(10);
     if (table(g, ENEMY_KIND, --y) == STAR_FLAG) break;
     T(1);
@@ -451,6 +451,7 @@ static void bullets_and_cheeps(GAME, u8 x) {
   else T(1);
   T(6);
   u8 y = table(g, RANDOM, x) & 7, bit;
+  if (R(FLYING_FILTER) == 0xff) return LEAVE();
   for (;;) {
     T(12);
     bit = table(g, BITS, y);
@@ -500,7 +501,7 @@ static void duplicate_enemy(GAME, u8 x) {
   T(2);
   u8 y = 0xff;
   for (int tries = 0;; tries++) {
-    if (tries > 0x100) LEAVE();
+    if (tries > 0x100) return LEAVE();
     T(8);
     if (!table(g, ENEMY_ACTIVE, ++y)) break;
     T(1);

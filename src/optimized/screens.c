@@ -275,7 +275,9 @@ none:
 static void build_screen(GAME) {
   T(6);
   R(SCREEN_OFF)++;
+  uint64_t start = w->cycles;
   do {
+    if (TOO_LONG(start)) return;
     T(13);
     CALL(0x86e9, build_level(g));
   } while (R(LEVEL_TASK));

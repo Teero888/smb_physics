@@ -36,6 +36,8 @@ typedef uint16_t u16;
    whatever it has, so every loop has to end by itself. */
 #define ABANDON_CYCLES (1u << 24)
 #define LEAVE() T(ABANDON_CYCLES)
+/* For loops that need not end: since then, a frame is over anyway. */
+#define TOO_LONG(since) (w->cycles - (since) > 0x10000)
 
 /* The stack: values, and what a call from the instruction at the address
    leaves there. */
@@ -59,7 +61,7 @@ static inline void put_return(smb_world *restrict w, unsigned sp, u16 address) {
 static inline u8 table(GAME, u16 base, u8 index) {
   unsigned address = (unsigned)base + index;
   w->cycles += ((base & 0xffu) + index) >> 8;
-  return base < 0x2000 ? R(address) : ROM(address);
+  return base < 0x2000 || address > 0xffff ? R(address) : ROM(address);
 }
 
 static inline u8 memory(GAME, u16 address) {

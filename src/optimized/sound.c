@@ -453,7 +453,7 @@ static void play_drums(GAME) {
   if (--R(NOISE_COUNTER)) return T(7);
   u8 data;
   for (int tries = 0;; tries++) {
-    if (tries > 0x100) LEAVE();
+    if (tries > 0x100) return LEAVE();
     T(17);
     data = load(g, MUSIC_DATA, R(MUSIC_NOISE_AT)++);
     if (data) {
@@ -552,7 +552,7 @@ static void play_melody1(GAME) {
   } else {
     u8 data;
     for (int tries = 0;; tries++) {
-      if (tries > 0x100) LEAVE();
+      if (tries > 0x100) return LEAVE();
       T(15);
       data = music_data(g, MUSIC_SQUARE1_AT);
       if (data) break;
@@ -625,7 +625,7 @@ static void start_piece(GAME, u8 header) {
   play_music(g);
 }
 static void start_nth_piece(GAME, u8 bits, u8 header) {
-  if (!bits) LEAVE();
+  if (!bits) return LEAVE();
   for (;; bits >>= 1) {
     T(6);
     header++;

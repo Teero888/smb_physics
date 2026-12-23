@@ -140,6 +140,7 @@ int main(int argc, char **argv) {
   FILE *f = fopen(argv[1], "rb");
   if (!f || !smb_rom_load(&rom, file, fread(file, 1, sizeof file, f))) return fprintf(stderr, "%s: not the ROM\n", argv[1]), 1;
   fclose(f);
+  setvbuf(stdout, NULL, _IOLBF, 0);
   rollouts = atoi(argv[2]);
   int threads = atoi(argv[3]);
   seed = strtoull(argv[4], NULL, 0);

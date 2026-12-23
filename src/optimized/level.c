@@ -816,7 +816,9 @@ small:
 }
 
 static void run_objects(GAME) {
+  uint64_t start = w->cycles;
   do {
+    if (TOO_LONG(start)) return;
     T(2);
     for (u8 slot = 2; !(slot & 0x80); slot--) {
       T(22);
