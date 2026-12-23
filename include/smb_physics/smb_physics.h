@@ -42,12 +42,14 @@ typedef struct smb_input {
 } smb_input;
 
 /* Things a program could do that the library does not have. The game does none
-   of them; code run through its glitches might. */
+   of them; code run through its glitches might. One is not told: the picture
+   unit's sign of too many sprites on a line, which the game never looks at,
+   always reads as 0. */
 enum {
   SMB_MISSING_DMC = 1 << 0,        /* plays a sample, which takes cycles */
   SMB_MISSING_APU_READ = 1 << 1,   /* reads the sound unit's status */
   SMB_MISSING_IRQ = 1 << 2,        /* lets interrupts through */
-  SMB_MISSING_PPU_ACCESS = 1 << 3, /* uses picture memory while drawing */
+  SMB_MISSING_PPU_ACCESS = 1 << 3, /* uses sprite memory while drawing */
   SMB_MISSING_DMA_SOURCE = 1 << 4, /* copies sprites from registers */
 };
 
@@ -86,6 +88,11 @@ typedef struct smb_world {
   bool second_write;
   uint8_t fine_x;
   uint16_t v, t; /* the address counter and its latch */
+  uint16_t reaching; /* the address the picture unit is at while it draws */
+  uint16_t v_next;
+  uint8_t v_delay; /* dots until v becomes v_next */
+  bool v_step;     /* v goes on after the next dot */
+  uint32_t data_read; /* the cycle picture memory was last read in */
   bool rendering, rendering_last;
   int32_t seen; /* the last dot that v and the fields below have gone through */
   uint16_t shift_low, shift_high;

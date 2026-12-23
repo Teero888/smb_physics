@@ -40,22 +40,51 @@ static uint8_t *palette_at(C *c, uint16_t address) {
   return &c->palette[(address & 0x13) == 0x10 ? address & 0xf : address];
 }
 
+static uint16_t name_address(const C *c) { return 0x2000 | (c->v & 0xfff); }
+static uint16_t color_address(const C *c) {
+  return (uint16_t)(0x23c0 | (c->v & 0xc00) | (c->v >> 4 & 0x38) | (c->v >> 2 & 7));
+}
+
+/* Where the tile row of a line's nth sprite is: the first eight on it count,
+   and tile 0xff is fetched for what is missing. */
+static uint16_t sprite_address(const C *c, int32_t line, int n) {
+  int32_t height = c->control & 0x20 ? 16 : 8, row = 0;
+  uint8_t tile = 0xff;
+  for (int i = 0; i < 256 && line < 240; i += 4) {
+    if (line < c->oam[i] || line >= c->oam[i] + height || n--) continue;
+    row = line - c->oam[i];
+    if (c->oam[i + 2] & 0x80) row = height - 1 - row;
+    tile = c->oam[i + 1];
+    break;
+  }
+  if (height == 16) return (uint16_t)(((tile & 1) << 12 | (tile & 0xfe) << 4) + (row >= 8 ? row + 8 : row));
+  return (uint16_t)((tile << 4 | (c->control & 8) << 9) + row);
+}
+
+/* What the picture unit's address lines carry between two lines. */
+static uint16_t idle_address(const C *c) {
+  return (uint16_t)(c->vram[c->v & 0x7ff] << 4 | c->v >> 12 | (c->control & 0x10) << 8);
+}
+
 INLINE void fetch(C *c, const smb_rom *rom, int32_t dot) {
   if (!c->rendering) return;
   switch (dot & 7) {
   case 1:
+    c->reaching = name_address(c);
     c->shift_low |= c->tile_low;
     c->shift_high |= c->tile_high;
     c->tile_address = (uint16_t)(c->vram[c->v & 0x7ff] << 4 | c->v >> 12 | (c->control & 0x10) << 8);
     break;
-  case 5: c->tile_low = rom->chr[c->tile_address]; break;
-  case 7: c->tile_high = rom->chr[c->tile_address + 8]; break;
+  case 3: c->reaching = color_address(c); break;
+  case 5: c->tile_low = rom->chr[c->reaching = c->tile_address]; break;
+  case 7: c->tile_high = rom->chr[c->reaching = c->tile_address + 8]; break;
   }
 }
 
 /* One dot of a line that draws, or of the one before the first (261). */
 static void draw_dot(C *c, const smb_rom *rom, int32_t line, int32_t dot) {
   if (dot == 0) {
+    if (line < 240 && c->rendering_last && (line || !c->odd)) c->reaching = idle_address(c);
     c->sprite_now = line < 240 && c->sprite_next;
     c->sprite_next = false;
   } else if (dot <= 256) {
@@ -64,6 +93,7 @@ static void draw_dot(C *c, const smb_rom *rom, int32_t line, int32_t dot) {
       c->v = next_column(c->v);
       if (dot == 256) c->v = next_row(c->v);
     }
+    if (line == 261 && dot < 9 && c->rendering && c->oam_address >= 8) c->oam[dot - 1] = c->oam[(c->oam_address & 0xf8) + dot - 1];
     if (line < 240) {
       int32_t column = dot - 1 - c->sprite_x;
       if (c->sprite_now && !c->hit && column >= 0 && column < 8 && dot != 256 && (c->mask & 0x18) == 0x18 &&
@@ -78,15 +108,17 @@ static void draw_dot(C *c, const smb_rom *rom, int32_t line, int32_t dot) {
   } else if (dot <= 320) {
     if (dot == 257 && c->rendering_last) c->v = (c->v & ~0x41f) | (c->t & 0x41f);
     if (c->rendering) {
+      c->oam_address = 0;
+      switch ((dot - 257) & 7) {
+      case 0: c->reaching = name_address(c); break;
+      case 2: c->reaching = color_address(c); break;
+      case 4: c->reaching = sprite_address(c, line, (dot - 257) >> 3) + 8; break;
+      }
       if (line == 261 && dot >= 280 && dot <= 304) c->v = (c->v & ~0x7be0) | (c->t & 0x7be0);
       int32_t height = c->control & 0x20 ? 16 : 8;
       if (dot == 261 && line < 240 && line >= c->oam[0] && line < c->oam[0] + height) {
-        int32_t row = line - c->oam[0];
-        uint8_t tile = c->oam[1], attributes = c->oam[2];
-        if (attributes & 0x80) row = height - 1 - row;
-        uint16_t address;
-        if (height == 16) address = (uint16_t)((tile & 1) << 12 | (tile & 0xfe) << 4) + (uint16_t)(row >= 8 ? row + 8 : row);
-        else address = (uint16_t)(tile << 4 | (c->control & 8) << 9) + (uint16_t)row;
+        uint8_t attributes = c->oam[2];
+        uint16_t address = sprite_address(c, line, 0);
         uint8_t low = rom->chr[address], high = rom->chr[address + 8];
         if (attributes & 0x40) {
           uint8_t l = 0, h = 0;
@@ -104,7 +136,18 @@ static void draw_dot(C *c, const smb_rom *rom, int32_t line, int32_t dot) {
       c->shift_high = (uint16_t)(c->shift_high << 8);
       c->v = next_column(c->v);
     }
+  } else if (c->rendering && dot & 1) {
+    c->reaching = name_address(c);
   }
+}
+
+/* The game's program moves v: at once if nothing is drawn, late otherwise. */
+static bool draws_soon(const C *c) {
+  return (c->rendering || c->rendering_last || c->mask & 0x18) && (c->dot < DOT(240, 0) || c->dot >= DOT(261, 0) - 4);
+}
+
+static void step_v(C *c, bool drawing) {
+  c->v = drawing ? next_row(next_column(c->v)) : (c->v + (c->control & 4 ? 32 : 1)) & 0x7fff;
 }
 
 /* Brings the picture unit to the given dot of this frame. */
@@ -112,7 +155,7 @@ COLD void draw_to(C *c, const smb_rom *rom, int32_t to) {
   while (c->seen < to) {
     int32_t now = c->seen + 1, line = now / SMB_LINE_DOTS, dot = now - line * SMB_LINE_DOTS;
     bool wanted = (c->mask & 0x18) != 0;
-    bool settled = c->rendering == wanted && c->rendering_last == wanted;
+    bool settled = c->rendering == wanted && c->rendering_last == wanted && !c->v_delay && !c->v_step;
     if (settled && (line >= 240 && line < 261)) {
       int32_t end = DOT(261, 0) - 1;
       c->seen = to < end ? to : end;
@@ -128,7 +171,7 @@ COLD void draw_to(C *c, const smb_rom *rom, int32_t to) {
     if (settled && dot == 0 && c->seen + SMB_LINE_DOTS <= to) {
       /* A whole line, unless sprite 0 could be hit on it. */
       int32_t top = c->oam[0];
-      if (line == 261 || c->hit || line < top || line > top + (c->control & 0x20 ? 16 : 8)) {
+      if (line == 261 ? c->oam_address < 8 : c->hit || line < top || line > top + (c->control & 0x20 ? 16 : 8)) {
         c->v = line == 261 ? c->t & 0x7fff : (next_row(c->v) & ~0x41f) | (c->t & 0x41f);
         /* The two tiles the next line starts with. */
         for (int i = 0; i < 2; i++) {
@@ -138,6 +181,8 @@ COLD void draw_to(C *c, const smb_rom *rom, int32_t to) {
           c->v = next_column(c->v);
         }
         c->sprite_now = c->sprite_next = false;
+        c->reaching = name_address(c);
+        c->oam_address = 0;
         c->seen += SMB_LINE_DOTS;
         continue;
       }
@@ -145,8 +190,12 @@ COLD void draw_to(C *c, const smb_rom *rom, int32_t to) {
     if (line < 240 || line == 261) draw_dot(c, rom, line, dot);
     c->seen = now;
     /* Turning drawing on or off takes a dot to be seen, and one more. */
+    if (c->rendering_last && !c->rendering && line < 240 && dot >= 65 && dot <= 256) c->oam_address++;
     c->rendering_last = c->rendering;
+    if (wanted && !c->rendering) c->reaching = c->v & 0x3fff;
     c->rendering = wanted;
+    if (c->v_delay && !--c->v_delay) c->v = c->t = c->v_next;
+    if (c->v_step) c->v_step = false, step_v(c, c->rendering && (line < 240 || line == 261));
   }
 }
 
@@ -222,6 +271,11 @@ INLINE void cycle_end(C *c, const smb_rom *rom) {
 
 /* ---- registers ---- */
 
+static bool draws(C *c, const smb_rom *rom) {
+  draw_to(c, rom, c->dot);
+  return c->rendering && (c->dot < DOT(240, 0) || c->dot >= DOT(261, 0));
+}
+
 COLD uint8_t read_register(C *c, const smb_rom *rom, uint16_t address) {
   if (address < 0x4000) {
     switch (address & 7) {
@@ -235,16 +289,20 @@ COLD uint8_t read_register(C *c, const smb_rom *rom, uint16_t address) {
       if (c->dot == SMB_POLL_DOT) c->no_vblank = true;
       return c->bus_ppu = value;
     }
-    case 4: return c->bus_ppu = c->oam[c->oam_address];
+    case 4:
+      if (draws(c, rom)) c->missing |= SMB_MISSING_PPU_ACCESS;
+      return c->bus_ppu = c->oam[c->oam_address];
     case 7: {
-      draw_to(c, rom, c->dot);
-      bool drawing = c->rendering && (c->dot < DOT(240, 0) || c->dot >= DOT(261, 0));
-      if (drawing) c->missing |= SMB_MISSING_PPU_ACCESS;
-      uint16_t at = c->v & 0x3fff;
+      /* The second of two reads in a row is lost. */
+      if (c->data_read && (uint32_t)c->cycles - c->data_read < 2) return c->bus_ppu;
+      c->data_read = (uint32_t)c->cycles;
+      bool drawing = draws(c, rom);
+      uint16_t at = drawing ? c->reaching : c->v & 0x3fff;
       uint8_t value = c->read_buffer;
       c->read_buffer = read_tile(c, rom, at);
       if (at >= 0x3f00) value = (uint8_t)((*palette_at(c, at) & (c->mask & 1 ? 0x30 : 0x3f)) | (c->bus_ppu & 0xc0));
-      c->v = (c->v + (c->control & 4 ? 32 : 1)) & 0x7fff;
+      if (draws_soon(c)) c->v_step = true;
+      else step_v(c, false);
       return c->bus_ppu = value;
     }
     default: return c->bus_ppu;
@@ -278,6 +336,7 @@ COLD void write_register(C *c, const smb_rom *rom, uint16_t address, uint8_t val
     case 1: c->mask = value; break;
     case 3: c->oam_address = value; break;
     case 4:
+      if (draws(c, rom)) c->missing |= SMB_MISSING_PPU_ACCESS;
       if ((c->oam_address & 3) == 2) value &= 0xe3;
       c->oam[c->oam_address++] = value;
       break;
@@ -287,16 +346,21 @@ COLD void write_register(C *c, const smb_rom *rom, uint16_t address, uint8_t val
       c->second_write = !c->second_write;
       break;
     case 6:
-      if (c->second_write) c->v = c->t = (uint16_t)((c->t & ~0xff) | value);
-      else c->t = (uint16_t)((c->t & 0xff) | (value & 0x3f) << 8);
+      if (c->second_write) {
+        c->t = (uint16_t)((c->t & ~0xff) | value);
+        if (draws_soon(c)) c->v_next = c->t, c->v_delay = 3;
+        else c->v = c->t;
+      } else c->t = (uint16_t)((c->t & 0xff) | (value & 0x3f) << 8);
       c->second_write = !c->second_write;
       break;
     case 7: {
-      if (c->rendering && (c->dot < DOT(240, 0) || c->dot >= DOT(261, 0))) c->missing |= SMB_MISSING_PPU_ACCESS;
-      uint16_t at = c->v & 0x3fff;
+      /* While it draws, the address it is at gets its own low byte. */
+      bool drawing = draws(c, rom);
+      uint16_t at = drawing ? c->reaching : c->v & 0x3fff;
       if (at >= 0x3f00) *palette_at(c, at) = value & 0x3f;
-      else if (at >= 0x2000) c->vram[at & 0x7ff] = value;
-      c->v = (c->v + (c->control & 4 ? 32 : 1)) & 0x7fff;
+      else if (at >= 0x2000) c->vram[at & 0x7ff] = drawing ? (uint8_t)at : value;
+      if (draws_soon(c)) c->v_step = true;
+      else step_v(c, false);
       break;
     }
     }
@@ -857,7 +921,8 @@ static void start(C *c, const smb_rom *rom) {
   c->seen = -1;
   c->control = c->mask = c->oam_address = c->bus_ppu = c->read_buffer = 0;
   c->second_write = c->rendering = c->rendering_last = c->no_vblank = false;
-  c->fine_x = 0;
+  c->fine_x = c->v_delay = 0;
+  c->v_step = false;
   c->t = 0;
   c->shift_low = c->shift_high = 0;
   c->tile_low = c->tile_high = 0;
