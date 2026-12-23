@@ -32,8 +32,9 @@ typedef struct game {
 /* The ROM's tables. */
 #define ROM(address) (g->rom->prg[(address) & 0x7fff])
 
-#define T(n) ((void)(g->cycles += (n)))
 #define LEAVE() longjmp(g->leave, 1)
+/* On broken memory some loops never end: two frames are too many. */
+#define T(n) ((g->cycles += (n)) > 60000 ? LEAVE() : (void)0)
 
 /* A call from the instruction at the address: it leaves its return address on
    the stack. Cycles are counted by the code on both sides. */
