@@ -15,6 +15,18 @@ enum {
   SMB_POLL_DOT = 241 * SMB_LINE_DOTS, /* a tick starts and ends here */
 };
 
+/* What happens at fixed dots of a frame, in order. */
+enum {
+  SMB_EV_FRAME,
+  SMB_EV_POLL,
+  SMB_EV_VBLANK,
+  SMB_EV_CLEAR_HIT,
+  SMB_EV_CLEAR_VBLANK,
+  SMB_EV_SKIP,
+  SMB_EV_WRAP,
+  SMB_EV_COUNT,
+};
+
 void smb_console_init(smb_world *world, const smb_rom *rom, const uint8_t *ram);
 void smb_console_tick(smb_world *world, const smb_rom *rom, smb_input input);
 

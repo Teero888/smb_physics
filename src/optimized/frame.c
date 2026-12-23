@@ -1,0 +1,473 @@
+/* The interrupt that is the whole game, and what it does to the picture. */
+
+/* Writes what the pointer at 0 leads to into picture memory: runs of an
+   address, a length with two flags, and bytes. A zero ends them. */
+static void upload(GAME) {
+  for (int runs = 0;; runs++) {
+    T(13);
+    u8 y = 0, a = load(g, 0, y);
+    if (!a) break;
+    if (runs > 0x100) return LEAVE();
+    T(58);
+    unsigned v = (a & 0x3fu) << 8 | load(g, 0, 1);
+    a = load(g, 0, 2);
+    push(g, (u8)(a << 1));
+    u8 control = R(PPU_CONTROL);
+    if (a & 0x80) control |= 4, T(-1);
+    else control &= 0xfb;
+    CALL(0x8ea9, (R(PPU_CONTROL) = control));
+    (void)pop(g);
+    unsigned down = control & 4 ? 32 : 1;
+    bool repeat = a & 0x40;
+    if (repeat) T(18), y = 3;
+    else T(15), y = 2;
+    unsigned left = a & 0x3f ? a & 0x3f : 0x100;
+    T((repeat ? 17 : 18) * (int)left - 1);
+    do {
+      if (!repeat) y++;
+      a = load(g, 0, y);
+      if (v >= 0x3f00) w->palette[(v & 0x13) == 0x10 ? v & 0xf : v & 0x1f] = a & 0x3f;
+      else if (v >= 0x2000) w->vram[v & 0x7ff] = a;
+      v = (v + down) & 0x3fff;
+    } while (--left);
+    T(24 + 14);
+    u16 end = (u16)(pointer(g, 0) + y + 1);
+    Z(0) = (u8)end;
+    Z(1) = (u8)(end >> 8);
+  }
+  T(4 + 4 + 6);
+}
+
+/* Both by the console: drawing is off, and it takes longer than a frame. */
+static void clear_screens(GAME) {
+  LEAVE();
+}
+
+/* Start and select only count when they were not held before. */
+static void read_pad(GAME, u8 buttons, u8 x) {
+  T(2 + 8 * 28 - 1 + 16);
+  w->ram[0x100 + sp] = buttons;
+  Z(0) = 0x40 | (buttons & 1);
+  if (buttons & 0x30 & R(PADS_HELD + x)) T(17), buttons &= 0xcf;
+  else T(16), R(PADS_HELD + x) = buttons;
+  R(PADS + x) = buttons;
+}
+static void read_pads(GAME) {
+  T(6 + 8 + 6);
+  CALL(0x8e66, read_pad(g, w->pad[0], 0));
+  T(2);
+  read_pad(g, w->pad[1], 1);
+  for (int i = 0; i < 2; i++) w->shift[i] = 0xff;
+  w->strobe = false;
+  w->read_pads = true;
+}
+
+static void pause(GAME) {
+  T(8);
+  u8 mode = R(MODE);
+  if (mode == 2) {
+    T(1);
+  } else {
+    T(4);
+    if (mode != 1) return T(7);
+    T(8);
+    if (R(MODE_TASK) != 3) return T(7);
+  }
+  T(6);
+  if (R(PAUSE_TIMER)) {
+    T(12);
+    R(PAUSE_TIMER)--;
+    return;
+  }
+  T(9);
+  u8 paused;
+  if (R(PADS) & SMB_START) {
+    T(8);
+    if (R(PAUSED) & 0x80) return T(7);
+    T(24);
+    R(PAUSE_TIMER) = 0x2b;
+    paused = R(PAUSED);
+    Z(PAUSE_SOUND) = paused + 1;
+    paused = (paused ^ 1) | 0x80;
+  } else {
+    T(7);
+    paused = R(PAUSED) & 0x7f;
+  }
+  T(10);
+  R(PAUSED) = paused;
+}
+
+/* Objects take turns at the sprites the console draws first. */
+static void shuffle_sprites(GAME) {
+  T(11);
+  Z(0) = 0x28;
+  for (int x = 14; x >= 0; x--) {
+    T(9);
+    u8 at = R(SPRITES_AT + x);
+    if (at >= 0x28) {
+      T(17);
+      int sum = at + table(g, SHUFFLE_BY, R(SHUFFLE_AT));
+      if (sum > 0xff) sum = (sum & 0xff) + 0x28, T(5);
+      else T(1);
+      R(SPRITES_AT + x) = (u8)sum;
+    } else {
+      T(1);
+    }
+    T(5);
+  }
+  T(-1);
+  T(18);
+  u8 next = R(SHUFFLE_AT) + 1;
+  if (next == 3) next = 0, T(2);
+  else T(1);
+  R(SHUFFLE_AT) = next;
+  for (int x = 8, y = 2; y >= 0; x -= 3, y--) {
+    T(39);
+    u8 at = R(SPRITES_AT + 5 + y);
+    R(MISC_SPRITES_AT - 2 + x) = at;
+    R(MISC_SPRITES_AT - 1 + x) = at + 8;
+    R(MISC_SPRITES_AT + x) = at + 16;
+  }
+  T(-2);
+  T(6);
+}
+
+static void hide_from(GAME, u8 first) {
+  T(2);
+  u8 y = first;
+  do {
+    R(SPRITE_Y + y) = 0xf8;
+    y += 4;
+    T(16);
+  } while (y);
+  T(-1);
+  T(6);
+}
+
+static void hide_sprites(GAME) {
+  T(6);
+  hide_from(g, 0);
+}
+
+static void hide_moving_sprites(GAME) {
+  T(2);
+  hide_from(g, 4);
+}
+
+/* One number of the status bar: coins and score by player, top score, clock. */
+static void draw_number(GAME, u8 which) {
+  T(10);
+  u8 a = (which + 1) & 0xf;
+  if (a >= 6) return T(7);
+  T(67);
+  push(g, a);
+  u8 kind = (u8)(a << 1), at = R(UPLOAD1_AT), row = 0x20;
+  if (!kind) row = 0x22, T(2);
+  else T(1);
+  R(UPLOAD1 + at) = row;
+  R(UPLOAD1 + 1 + at) = ROM(0x8ef4 + kind);
+  u8 length = ROM(0x8ef5 + kind);
+  R(UPLOAD1 + 2 + at) = length;
+  Z(3) = length;
+  Z(2) = at;
+  a = pop(g);
+  u8 y = ROM(0x8f00 + a) - length;
+  do {
+    T(21);
+    R(UPLOAD1 + 3 + at) = table(g, TOP_SCORE, y);
+    at++, y++;
+  } while (--Z(3));
+  T(-1);
+  T(23);
+  R(UPLOAD1 + 3 + at) = 0;
+  R(UPLOAD1_AT) = at + 3;
+}
+
+static void draw_numbers(GAME, u8 which) {
+  T(9);
+  Z(0) = which;
+  CALL(0x8f08, draw_number(g, which));
+  T(11);
+  draw_number(g, Z(0) >> 4);
+}
+
+/* Adds the six digits at DIGIT_CHANGE to the ones that end at y. */
+static void add_digits(GAME, u8 y) {
+  T(8);
+  if (R(MODE)) {
+    T(2);
+    for (int x = 5; x >= 0; x--, y--) {
+      T(12);
+      u8 digit = R(DIGIT_CHANGE + x) + table(g, TOP_SCORE, y);
+      if (digit & 0x80) {
+        T(13);
+        R(DIGIT_CHANGE - 1 + x)--;
+        digit = 9;
+      } else {
+        T(4);
+        if (digit >= 10) {
+          T(15);
+          digit -= 10;
+          R(DIGIT_CHANGE - 1 + x)++;
+        }
+      }
+      T(12);
+      R(TOP_SCORE + y) = digit;
+    }
+    T(-1);
+  } else {
+    T(1);
+  }
+  T(4);
+  for (int x = 6; x >= 0; x--) {
+    T(10);
+    R(DIGIT_CHANGE - 1 + x) = 0;
+  }
+  T(-1);
+  T(6);
+}
+
+static void check_top_score(GAME, u8 last) {
+  T(4);
+  int borrow = 0;
+  for (int i = 5; i >= 0; i--) {
+    T(15);
+    borrow = R(SCORES + last - 5 + i) - R(TOP_SCORE + i) - borrow < 0;
+  }
+  T(-1);
+  T(2);
+  if (borrow) return T(7);
+  T(4);
+  for (int i = 0; i < 6; i++) {
+    T(18);
+    R(TOP_SCORE + i) = R(SCORES + last - 5 + i);
+  }
+  T(-1);
+  T(6);
+}
+
+static void check_top_scores(GAME) {
+  T(8);
+  CALL(0x8f99, check_top_score(g, 5));
+  T(2);
+  check_top_score(g, 11);
+}
+
+static void run_timers(GAME) {
+  T(6);
+  if (R(TIMERS_HELD)) {
+    T(8);
+    if (--R(TIMERS_HELD)) return T(1);
+  } else {
+    T(2);
+  }
+  T(10);
+  int x = 0x14;
+  if (--R(TIMERS_SLOW) & 0x80) {
+    T(8);
+    R(TIMERS_SLOW) = 0x14;
+    x = 0x23;
+  } else {
+    T(1);
+  }
+  for (; x >= 0; x--) {
+    T(11);
+    if (R(TIMERS + x)) R(TIMERS + x)--, T(7);
+    else T(1);
+  }
+  T(-1);
+}
+
+static void next_random(GAME) {
+  T(26);
+  Z(0) = R(RANDOM) & 2;
+  bool carry = Z(0) ^ (R(RANDOM + 1) & 2);
+  if (carry) T(2);
+  else T(1);
+  for (int x = 0; x < 7; x++) {
+    T(14);
+    u8 bits = R(RANDOM + x);
+    R(RANDOM + x) = (u8)(bits >> 1 | carry << 7);
+    carry = bits & 1;
+  }
+  T(-1);
+}
+
+/* ---- the picture ---- */
+
+#define DOT(line, dot) ((line) * SMB_LINE_DOTS + (dot))
+
+/* Where sprite 0 first covers something of the background, with the screen not
+   scrolled: the dot, or -1. */
+static int find_hit(const smb_world *restrict w, const smb_rom *restrict rom) {
+  const u8 *sprite = w->oam;
+  int left = sprite[3];
+  for (int row = 0; row < 8; row++) {
+    int line = sprite[0] + 1 + row, from = sprite[2] & 0x80 ? 7 - row : row;
+    if (line >= 240) break;
+    const u8 *tile = rom->chr + ((unsigned)sprite[1] << 4 | (w->control & 8u) << 9) + from;
+    u8 bits = tile[0] | tile[8];
+    if (!bits) continue;
+    unsigned background = 0;
+    for (int i = 0; i < 2; i++) {
+      unsigned column = (unsigned)(left >> 3) + (unsigned)i;
+      const u8 *under = rom->chr + ((unsigned)w->vram[((unsigned)line >> 3) * 32 + (column & 31) + (column >> 5 << 10)] << 4 | (w->control & 0x10u) << 8) + (line & 7);
+      background = background << 8 | under[0] | under[8];
+    }
+    background = background << (left & 7) >> 8;
+    for (int i = 0; i < 8 && left + i < 255; i++) {
+      bool covers = bits >> (sprite[2] & 0x40 ? i : 7 - i) & 1;
+      if (covers && background >> (7 - i) & 1) return DOT(line, left + i + 1);
+    }
+  }
+  return -1;
+}
+
+/* Reads the status every 27 dots from "now" on until the dot has come. */
+static inline int64_t reads_until(int64_t now, int64_t dot) { return now >= dot ? 0 : (dot - now + 26) / 27; }
+
+enum {
+  IDLE = 0x8057,            /* the loop between interrupts, three cycles long */
+  RETURN = 4 + 4 + 2 + 4 + 6, /* from the end of the game's work into the loop */
+};
+
+/* One frame from rest to rest. False if it is not an ordinary one: then the
+   world is spoiled. */
+static bool run_frame(smb_world *restrict w, const smb_rom *restrict rom) {
+  unsigned sp = 0xfc;
+  R(0x1ff) = IDLE >> 8;
+  R(0x1fe) = IDLE & 0xff;
+  R(0x1fd) = (w->p & ~0x10) | 0x20;
+  /* The interrupt waits for the end of the instruction after next. */
+  int rest = w->dot - SMB_POLL_DOT;
+  T(rest >= 4 ? 7 : 10);
+  int64_t zero = w->dot + (rest >= 4 ? 7 : 10) * 3 - (int64_t)w->cycles * 3; /* the dot of cycle 0 */
+#define NOW() (zero + (int64_t)w->cycles * 3)
+
+  T(16 + 22);
+  u8 mask = R(PPU_MASK);
+  R(PPU_CONTROL) &= 0x7f;
+  if (R(SCREEN_OFF)) mask &= 0xe6, T(1);
+  else mask |= 0x1e, T(6);
+  R(PPU_MASK) = mask;
+  T(4 + 8);
+  CALL(0x80ab, T(4 + 4 + 6));
+  T(4 + 6);
+  w->cycles += 513 + (~w->cycles & 1);
+  for (int i = 0; i < 0x100; i += 8) {
+    uint64_t four;
+    memcpy(&four, w->ram + 0x200 + i, 8);
+    static const u8 kept[8] = {0xff, 0xff, 0xe3, 0xff, 0xff, 0xff, 0xe3, 0xff};
+    uint64_t bits;
+    memcpy(&bits, kept, 8);
+    four &= bits;
+    memcpy(w->oam + i, &four, 8);
+  }
+  T(24);
+  Z(0) = table(g, 0x805a, R(UPLOAD_FROM));
+  Z(1) = table(g, 0x806d, R(UPLOAD_FROM));
+  CALL(0x80c3, upload(g));
+  T(38);
+  u8 y = R(UPLOAD_FROM) == 6;
+  T(y ? 2 : 1);
+  u8 x = ROM(0x8080 + y);
+  R(UPLOAD1_AT + x) = 0;
+  R(UPLOAD1 + x) = 0;
+  R(UPLOAD_FROM) = 0;
+  w->control = R(PPU_CONTROL);
+  /* Drawing has to be on before the picture unit needs it. */
+  bool on = mask & 0x18;
+  int hit = -1;
+  if (on) {
+    if (NOW() > DOT(261, 250)) return false;
+    hit = find_hit(w, rom);
+  }
+  int64_t next = SMB_FRAME_DOTS - (on && w->odd); /* the dot the next picture starts */
+
+  T(32);
+  CALL(0x80e4, play_sound(g));
+  CALL(0x80e7, read_pads(g));
+  CALL(0x80ea, pause(g));
+  CALL(0x80ed, check_top_scores(g));
+  if (R(PAUSED) & 1) {
+    T(2);
+  } else {
+    run_timers(g);
+    T(5);
+    Z(FRAME)++;
+  }
+  next_random(g);
+
+  /* The status bar does not scroll: wait for the last hit to be cleared as the
+     picture starts, then for the new one. */
+  T(6);
+  if (R(SPLIT_SCREEN)) {
+    if (hit < 0) return false;
+    T(4);
+    if (w->hit) w->cycles += (uint64_t)(9 * reads_until(NOW() - 1, DOT(261, 0)));
+    T(4 + 8);
+    if (R(PAUSED) & 1) {
+      T(1);
+    } else {
+      T(12);
+      CALL(0x814a, hide_moving_sprites(g));
+      CALL(0x814d, shuffle_sprites(g));
+    }
+    T(4);
+    w->cycles += (uint64_t)(9 * reads_until(NOW() - 1, next + hit));
+    T(4 + 2 + 20 * (4 + 1) - 1);
+  } else {
+    T(1);
+    if (on && (R(SCROLL_X) | R(SCROLL_Y) | (R(PPU_CONTROL) & 3))) return false;
+  }
+  w->hit = hit >= 0;
+  T(8 + 8 + 11 + 8);
+  u8 across = R(SCROLL_X), down = R(SCROLL_Y), control = R(PPU_CONTROL);
+  push(g, control);
+  if (R(PAUSED) & 1) {
+    T(1);
+  } else {
+    T(6);
+    CALL(0x8175, run_mode(g));
+  }
+
+  /* Back to the loop, and around until the next tick. */
+  T(RETURN);
+  int64_t end = next + SMB_POLL_DOT - NOW();
+  if (end < 0) return false;
+  w->cycles += (uint64_t)((end + 8) / 9 * 3);
+  w->dot = (int32_t)(NOW() - next);
+  rest = w->dot - SMB_POLL_DOT;
+  bool blank = rest >= 1;
+  w->event = blank ? SMB_EV_CLEAR_HIT : SMB_EV_VBLANK;
+  w->next = blank ? DOT(261, 0) : DOT(241, 1);
+  w->vblank = w->nmi_line = w->nmi_last = w->nmi_need = w->nmi_active = blank;
+  w->nmi_ready = rest >= 4;
+  w->odd = !w->odd;
+  w->drawn = w->polled = true;
+  w->control = w->bus_ppu = control | 0x80;
+  w->mask = mask;
+  w->oam_address = 0;
+  w->second_write = false;
+  w->fine_x = across & 7;
+  w->t = (u16)((control & 3) << 10 | across >> 3 | (down & 0xf8) << 2 | (down & 7) << 12);
+  w->rendering = w->rendering_last = on;
+  w->v = 0;
+  if (on) { /* 30 rows down and two columns on */
+    unsigned column = (w->t & 0x1fu) + 2;
+    w->v = (u16)(0x800 | ((w->t & 0x400) ^ (column >> 5 << 10)) | (column & 0x1f));
+  }
+  w->seen = w->dot;
+  w->shift_low = w->shift_high = 0;
+  w->sprite_next = w->sprite_now = false;
+  return true;
+#undef NOW
+}
+
+/* At rest in the loop, with nothing out of the ordinary. */
+static bool ordinary(const smb_world *w) {
+  int rest = w->dot - SMB_POLL_DOT;
+  return w->pc == IDLE && w->sp == 0xff && !w->jammed && !w->dma && !w->no_vblank && rest >= 0 && rest <= 8 &&
+         (w->control & 0xa0) == 0x80 && w->rendering == w->rendering_last && w->rendering == ((w->mask & 0x18) != 0) &&
+         w->event == (rest ? SMB_EV_CLEAR_HIT : SMB_EV_VBLANK) && w->nmi_need == (rest >= 1) && w->nmi_ready == (rest >= 4);
+}

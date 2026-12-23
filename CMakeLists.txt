@@ -18,7 +18,12 @@ if(NOT SMB_PHYSICS_BACKEND MATCHES "^(reference|optimized)$")
 endif()
 
 # The two backends never share a file. Exactly one is compiled in.
-file(GLOB SMB_PHYSICS_SOURCES CONFIGURE_DEPENDS src/common/*.c src/${SMB_PHYSICS_BACKEND}/*.c)
+if(SMB_PHYSICS_BACKEND STREQUAL "optimized")
+  set(SMB_PHYSICS_PATTERN unity.c) # it includes the others
+else()
+  set(SMB_PHYSICS_PATTERN *.c)
+endif()
+file(GLOB SMB_PHYSICS_SOURCES CONFIGURE_DEPENDS src/common/*.c src/${SMB_PHYSICS_BACKEND}/${SMB_PHYSICS_PATTERN})
 add_library(smb_physics STATIC ${SMB_PHYSICS_SOURCES})
 target_include_directories(smb_physics PUBLIC include)
 target_compile_options(smb_physics PRIVATE $<$<C_COMPILER_ID:GNU,Clang>:-Wall -Wextra>)

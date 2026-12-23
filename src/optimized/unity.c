@@ -1,0 +1,18 @@
+/* The optimized backend is one unit, so that the compiler sees all of it. */
+#include "code.h"
+
+#include "frame.c"
+#include "sound.c"
+#include "modes.c"
+#include "screens.c"
+#include "level.c"
+#include "move.c"
+#include "control.c"
+#include "objects.c"
+#include "enemies.c"
+#include "bowser.c"
+#include "platforms.c"
+#include "contact.c"
+#include "ground.c"
+#include "draw.c"
+#include "backend.c"

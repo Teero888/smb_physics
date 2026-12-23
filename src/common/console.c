@@ -14,9 +14,7 @@ enum { FC = 1, FZ = 2, FI = 4, FD = 8, FB = 16, FU = 32, FV = 64, FN = 128 };
 
 #define DOT(line, dot) ((line) * SMB_LINE_DOTS + (dot))
 
-/* What happens at fixed dots of a frame, in order. */
-enum { EV_FRAME, EV_POLL, EV_VBLANK, EV_CLEAR_HIT, EV_CLEAR_VBLANK, EV_SKIP, EV_WRAP, EV_COUNT };
-static const int32_t kEventDot[EV_COUNT] = {
+static const int32_t kEventDot[SMB_EV_COUNT] = {
     DOT(240, 0), SMB_POLL_DOT, DOT(241, 1), DOT(261, 0), DOT(261, 1), DOT(261, 339), SMB_FRAME_DOTS,
 };
 
@@ -160,42 +158,42 @@ INLINE void set_nmi(C *c, bool line) {
 COLD void run_events(C *c, const smb_rom *rom) {
   while (c->dot >= c->next) {
     switch (c->event) {
-    case EV_FRAME:
+    case SMB_EV_FRAME:
       c->odd = !c->odd;
       c->drawn = true;
       break;
-    case EV_POLL:
+    case SMB_EV_POLL:
       c->polled = true;
       break;
-    case EV_VBLANK:
+    case SMB_EV_VBLANK:
       if (!c->no_vblank) {
         c->vblank = true;
         if (c->control & 0x80) set_nmi(c, true);
       }
       c->no_vblank = false;
       break;
-    case EV_CLEAR_HIT:
+    case SMB_EV_CLEAR_HIT:
       draw_to(c, rom, DOT(261, 0) - 1);
       c->hit = false;
       break;
-    case EV_CLEAR_VBLANK:
+    case SMB_EV_CLEAR_VBLANK:
       c->vblank = false;
       set_nmi(c, false);
       break;
-    case EV_SKIP:
+    case SMB_EV_SKIP:
       draw_to(c, rom, DOT(261, 338));
       if (c->odd && c->rendering) {
         draw_to(c, rom, DOT(261, 340));
         c->dot++;
       }
       break;
-    case EV_WRAP:
+    case SMB_EV_WRAP:
       draw_to(c, rom, SMB_FRAME_DOTS - 1);
       c->dot -= SMB_FRAME_DOTS;
       c->seen = -1;
       break;
     }
-    c->event = (uint8_t)((c->event + 1) % EV_COUNT);
+    c->event = (uint8_t)((c->event + 1) % SMB_EV_COUNT);
     c->next = kEventDot[c->event];
   }
 }
@@ -802,8 +800,8 @@ static void start(C *c, const smb_rom *rom) {
   c->pc = (uint16_t)(rom->prg[0x7ffd] << 8 | rom->prg[0x7ffc]);
   c->cycles = (uint64_t)-1;
   c->dot = 1;
-  c->event = EV_FRAME;
-  c->next = kEventDot[EV_FRAME];
+  c->event = SMB_EV_FRAME;
+  c->next = kEventDot[SMB_EV_FRAME];
   c->odd = true;
   c->seen = -1;
   c->control = c->mask = c->oam_address = c->bus_ppu = c->read_buffer = 0;
