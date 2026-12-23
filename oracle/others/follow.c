@@ -2,7 +2,10 @@
    disagree on. Reads from stdin what smb_fceux and the like write: RAM at
    power-on, then per frame a byte and RAM.
 
-     smb_follow ROM MOVIE.inp [--say] < FRAMES
+     smb_follow ROM MOVIE.inp [--say] [--late-reset] < FRAMES
+
+   --late-reset: a reset comes after the frame it is pressed in, as in BizHawk,
+   and not before it, as in FCEUX.
 
    A frame of theirs is one of ours, except for lag: a picture the game was
    not done with in time. It can be there in one emulator and not in the other,
@@ -51,8 +54,13 @@ static bool same(const smb_world *w, long k) {
 }
 
 int main(int argc, char **argv) {
-  if (argc < 3) return fprintf(stderr, "usage: smb_follow ROM MOVIE.inp [--say] < FRAMES\n"), 2;
-  bool say = argc > 3 && !strcmp(argv[3], "--say");
+  if (argc < 3) return fprintf(stderr, "usage: smb_follow ROM MOVIE.inp [--say] [--late-reset] < FRAMES\n"), 2;
+  bool say = false;
+  int reset_at = 1; /* ours come at the end of a tick */
+  for (int i = 3; i < argc; i++) {
+    if (!strcmp(argv[i], "--say")) say = true;
+    if (!strcmp(argv[i], "--late-reset")) reset_at = 0;
+  }
   static uint8_t file[1 << 24], power_on[0x800];
   FILE *f = fopen(argv[1], "rb");
   if (!f || !smb_rom_load(&rom, file, fread(file, 1, sizeof file, f))) return fprintf(stderr, "%s: not the ROM\n", argv[1]), 1;
@@ -104,7 +112,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < ours_n; i++) {
           long at = k + (i < theirs_n ? i : theirs_n - 1);
           smb_input in = input_at(at);
-          if (commands[at < length ? at + 1 : length] & 1 && i == ours_n - 1) in.reset = true;
+          if (at + reset_at < length && commands[at + reset_at] & 1 && (i < theirs_n - 1 || i == ours_n - 1)) in.reset = true;
           smb_world_tick(&tried, &rom, in);
         }
         if (same(&tried, k + theirs_n - 1)) n = ours_n, m = theirs_n, next = tried;
