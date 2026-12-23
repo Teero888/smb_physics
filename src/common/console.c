@@ -160,7 +160,10 @@ INLINE void set_nmi(C *c, bool line) {
 COLD void run_events(C *c, const smb_rom *rom) {
   while (c->dot >= c->next) {
     switch (c->event) {
-    case EV_FRAME: c->odd = !c->odd; break;
+    case EV_FRAME:
+      c->odd = !c->odd;
+      c->drawn = true;
+      break;
     case EV_POLL:
       if (c->snapshot) memcpy(c->snapshot, c->ram, sizeof c->ram);
       c->polled = true;
@@ -751,9 +754,10 @@ static void step(C *c, const smb_rom *rom) {
   if (UNLIKELY(c->nmi_ready)) interrupt(c, rom);
 }
 
-static void run(C *c, const smb_rom *rom) {
-  c->polled = false;
-  while (!c->polled) {
+/* Runs until an event sets the flag. */
+static void run(C *c, const smb_rom *rom, const bool *flag) {
+  c->drawn = c->polled = false;
+  while (!*flag) {
     if (UNLIKELY(c->jammed)) {
       cycle_begin(c, rom);
       cycle_end(c, rom);
@@ -796,19 +800,23 @@ void smb_console_init(C *c, const smb_rom *rom, const uint8_t *ram) {
   c->sp = 0xfd;
   c->p = FI;
   start(c, rom);
-  run(c, rom);
-}
-
-void smb_console_reset(C *c, const smb_rom *rom) {
-  c->sp -= 3;
-  c->p |= FI;
-  start(c, rom);
-  run(c, rom);
+  run(c, rom, &c->polled);
 }
 
 void smb_console_tick(C *c, const smb_rom *rom, uint8_t pad1, uint8_t pad2) {
   c->pad[0] = pad1;
   c->pad[1] = pad2;
   c->read_pads = false;
-  run(c, rom);
+  run(c, rom, &c->polled);
+}
+
+void smb_console_tick_reset(C *c, const smb_rom *rom, uint8_t pad1, uint8_t pad2) {
+  c->pad[0] = pad1;
+  c->pad[1] = pad2;
+  c->read_pads = false;
+  run(c, rom, &c->drawn);
+  c->sp -= 3;
+  c->p |= FI;
+  start(c, rom);
+  run(c, rom, &c->polled);
 }

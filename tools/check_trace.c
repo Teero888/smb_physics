@@ -62,9 +62,9 @@ static int check(const smb_rom *rom, const char *path) {
       bad = 1;
       break;
     }
-    smb_console_tick(&console, rom, pad1, pad2);
+    if (command == 1) smb_console_tick_reset(&console, rom, pad1, pad2);
+    else smb_console_tick(&console, rom, pad1, pad2);
     if (command & 2) smb_console_init(&console, rom, trace + 12);
-    else if (command & 1) smb_console_reset(&console, rom);
   }
   if (!bad) printf("%s: %ld ticks match", path, tick);
   if (console.missing) printf("%s: missing %x", bad ? path : "", console.missing);

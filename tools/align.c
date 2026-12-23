@@ -65,11 +65,11 @@ static void advance(run *s, long offset, bool hold, FILE *out) {
   uint8_t command = hold ? 0 : frame_at(s->i + 1).command;
   uint8_t record[3] = {command, f.pad[0], f.pad[1]};
   if (out) fwrite(record, 1, 3, out);
-  smb_console_tick(c, &rom, f.pad[0], f.pad[1]);
+  if (command == 1) smb_console_tick_reset(c, &rom, f.pad[0], f.pad[1]);
+  else smb_console_tick(c, &rom, f.pad[0], f.pad[1]);
   if (!c->read_pads) r->lag++;
   if (command) {
     if (command & 2) smb_console_init(c, &rom, has_ram ? power_on : NULL);
-    else smb_console_reset(c, &rom);
     s->i += 1 + (offset > 0 ? offset : 0);
     s->level = -1, s->mode = 0;
   } else if (!hold) {
