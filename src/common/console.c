@@ -178,6 +178,15 @@ static uint16_t idle_address(const C *c) {
   return (uint16_t)((c->tile_address << 4 | c->v >> 12 | (c->control & 0x10) << 8) & 0x3fff);
 }
 
+#ifndef PICTURE
+#define PICTURE(c) false
+#define PICTURE_TILE(c)
+#define PICTURE_COLOR(c)
+#define PICTURE_SPRITE(c, rom, sprite, address)
+#define PICTURE_LINE(c)
+#define PICTURE_DOT(c, line, dot)
+#endif
+
 INLINE void fetch(C *c, const smb_rom *rom, int32_t dot) {
   if (!c->rendering) return;
   switch (dot & 7) {
@@ -185,9 +194,13 @@ INLINE void fetch(C *c, const smb_rom *rom, int32_t dot) {
     c->reaching = name_address(c);
     c->shift_low |= c->tile_low;
     c->shift_high |= c->tile_high;
+    PICTURE_TILE(c);
     c->tile_address = (uint16_t)(c->vram[c->v & 0x7ff] << 4 | c->v >> 12 | (c->control & 0x10) << 8);
     break;
-  case 3: c->reaching = color_address(c); break;
+  case 3:
+    c->reaching = color_address(c);
+    PICTURE_COLOR(c);
+    break;
   case 5: c->tile_low = rom->chr[c->reaching = c->tile_address]; break;
   case 7: c->tile_high = rom->chr[c->reaching = c->tile_address + 8]; break;
   }
@@ -204,6 +217,7 @@ static void draw_dot(C *c, const smb_rom *rom, int32_t line, int32_t dot) {
     if (line < 240 && c->rendering_last && (line || !c->odd)) c->reaching = idle_address(c);
     c->sprite_now = line < 240 ? c->sprite_next : 0;
     c->sprite_next = 0;
+    PICTURE_LINE(c);
   } else if (dot <= 256) {
     fetch(c, rom, dot);
     if (c->rendering_last && !(dot & 7)) {
@@ -212,6 +226,7 @@ static void draw_dot(C *c, const smb_rom *rom, int32_t line, int32_t dot) {
     }
     if (line == 261 && dot < 9 && c->rendering && c->oam_address >= 8) c->oam[dot - 1] = c->oam[(c->oam_address & 0xf8) + dot - 1], c->crowded = 0;
     if (line < 240) {
+      PICTURE_DOT(c, line, dot);
       int32_t column = dot - 1 - c->sprite_x;
       if (UNLIKELY(c->sprite_now) && !c->hit && c->zero_visible && c->sprite_count && column >= 0 && column < 8 && dot != 256 && (c->mask & 0x18) == 0x18 &&
           (dot > 8 || (c->mask & 6) == 6)) {
@@ -239,6 +254,7 @@ static void draw_dot(C *c, const smb_rom *rom, int32_t line, int32_t dot) {
         uint16_t address = sprite_address(c, line, sprite);
         c->reaching = address + 8;
         int index = c->sprite_index++;
+        PICTURE_SPRITE(c, rom, sprite, address);
         if (index && sprite && line < 240 && !(c->sprite_next == 0xff)) {
           /* What the first one's place still holds shows where another one is. */
           int32_t apart = sprite[3] - c->sprite_x;
@@ -294,7 +310,7 @@ COLD void draw_to(C *c, const smb_rom *rom, int32_t to) {
       c->seen = to < end ? to : end;
       continue;
     }
-    if (settled && !wanted && dot == 0 && c->seen + SMB_LINE_DOTS <= to) { /* whole lines without drawing */
+    if (settled && !wanted && dot == 0 && !PICTURE(c) && c->seen + SMB_LINE_DOTS <= to) { /* whole lines without drawing */
       int32_t end = line >= 240 ? SMB_FRAME_DOTS - 1 : DOT(240, 0) - 1;
       c->seen = to < end ? to - (to + 1) % SMB_LINE_DOTS : end;
       c->shift_low = c->shift_high = 0;
@@ -303,7 +319,7 @@ COLD void draw_to(C *c, const smb_rom *rom, int32_t to) {
       if (line >= 240) c->sprite_count = 0;
       continue;
     }
-    if (settled && !wanted && dot) { /* a part of one */
+    if (settled && !wanted && dot && !PICTURE(c)) { /* a part of one */
       int32_t last = to < now - dot + SMB_LINE_DOTS - 1 ? to - (now - dot) : SMB_LINE_DOTS - 1;
       if (line < 240 && dot <= 256) {
         int count = (last < 256 ? last : 256) - dot + 1;
@@ -317,7 +333,7 @@ COLD void draw_to(C *c, const smb_rom *rom, int32_t to) {
       c->seen = now - dot + last;
       continue;
     }
-    if (settled && dot == 0 && c->seen + SMB_LINE_DOTS <= to) {
+    if (settled && dot == 0 && !PICTURE(c) && c->seen + SMB_LINE_DOTS <= to) {
       /* A whole line, unless sprite 0 could be hit on it. */
       int32_t top = c->oam[0];
       if (line == 261 ? c->oam_address < 8 : !c->oam_address && !(c->sprite_next && c->zero_visible) && (c->hit || line < top || line > top + (c->control & 0x20 ? 16 : 8))) {

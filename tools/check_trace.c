@@ -1,7 +1,7 @@
 /* Runs recorded movies and compares every tick with what the emulator recorded.
    --console: the console instead of the backend. --any: the same, with a test
    cartridge (oracle/hardware.py). --video: also what smb_oracle --video wrote
-   for the trace, background, sprites, colors and sound.
+   for the trace, background, sprites, colors, picture and sound.
 
      smb_check_trace [--console | --any] [--video FILE] ROM TRACE... */
 #define _POSIX_C_SOURCE 199309L
@@ -32,10 +32,10 @@ static uint32_t digest(uint32_t hash, const void *data, size_t size) {
   for (size_t i = 0; i < size; i++) hash = (hash ^ ((const uint8_t *)data)[i]) * 16777619u;
   return hash;
 }
-static const char *compare_video(const smb_world *w, const smb_sound *sound, uint32_t start, const uint8_t *row) {
-  uint32_t expected[4], seed = 2166136261u, heard = seed;
+static const char *compare_video(const smb_world *w, const smb_sound *sound, uint32_t start, const smb_picture *picture, const uint8_t *row) {
+  uint32_t expected[4], seen, seed = 2166136261u, heard = seed;
   uint16_t t;
-  memcpy(expected, row, 16), memcpy(&t, row + 16, 2);
+  memcpy(expected, row, 16), memcpy(&t, row + 16, 2), memcpy(&seen, row + 20, 4);
   for (int i = 0; i < sound->count; i++) {
     uint32_t cycle = start + sound->writes[i].cycle;
     uint8_t bytes[6] = {(uint8_t)cycle, (uint8_t)(cycle >> 8), (uint8_t)(cycle >> 16), (uint8_t)(cycle >> 24), sound->writes[i].reg, sound->writes[i].value};
@@ -50,6 +50,7 @@ static const char *compare_video(const smb_world *w, const smb_sound *sound, uin
   if (t != w->t) return "the scroll position";
   if (row[18] != flags) return "how it is drawn";
   if (row[19] != (uint8_t)sound->count) return "how much sound";
+  if (seen != digest(seed, picture->dots, sizeof picture->dots)) return "the picture";
   if (expected[3] != heard) return "the sound";
   return NULL;
 }
@@ -74,10 +75,11 @@ static int check(const smb_rom *rom, const char *path) {
   uint8_t *video = video_path ? read_file(video_path, &video_size) : NULL;
   static smb_world loud;
   static smb_sound sound;
+  static smb_picture picture;
   loud = console;
   sound.count = 0;
   uint32_t loud_start = 0;
-  bool restarted = true; /* what was heard while starting is not known */
+  bool restarted = true; /* what was heard and seen while starting is not known */
   uint32_t cycles = 0;
   for (; end - p >= 16; tick++) {
     uint32_t delta;
@@ -110,22 +112,22 @@ static int check(const smb_rom *rom, const char *path) {
       break;
     }
     smb_input input = {{pad1, pad2}, command == 1};
-    if (video && (size_t)tick * 20 + 20 <= video_size) {
+    if (video && (size_t)tick * 24 + 24 <= video_size) {
       if (restarted) {
-        sound.count = video[tick * 20 + 19];
+        sound.count = video[tick * 24 + 19];
         memset(sound.writes, 0, sizeof sound.writes);
       }
       static smb_world settled;
       settled = console;
       smb_console_catch_up(&settled, rom);
-      const char *what = compare_video(&settled, &sound, loud_start, video + tick * 20);
-      if (what && !(restarted && !strcmp(what, "the sound"))) {
+      const char *what = compare_video(&settled, &sound, loud_start, &picture, video + tick * 24);
+      if (what && !(restarted && (!strcmp(what, "the sound") || !strcmp(what, "the picture")))) {
         printf("%s: tick %ld: %s differs\n", path, tick, what);
         bad = 1;
         break;
       }
       loud_start = (uint32_t)loud.cycles;
-      smb_world_tick_full(&loud, rom, &input, 1, &sound);
+      smb_world_tick_full(&loud, rom, &input, 1, &sound, &picture);
       restarted = input.reset || command & 2;
     }
     if (full) {
@@ -133,7 +135,7 @@ static int check(const smb_rom *rom, const char *path) {
       memcpy(&changes, p + 12, 2), memcpy(&taken, p + 14, 2);
       if (end - p < 16 + changes * 3 + taken) break;
       for (int i = 0; i < taken; i++) inputs[i].pad[0] = p[16 + changes * 3 + i];
-      int used = smb_world_tick_full(&console, rom, inputs, taken ? taken : 1, NULL);
+      int used = smb_world_tick_full(&console, rom, inputs, taken ? taken : 1, NULL, NULL);
       if (used != taken) {
         printf("%s: tick %ld: takes the pads %d times, not %d\n", path, tick, used, taken);
         bad = 1;

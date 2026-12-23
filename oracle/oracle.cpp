@@ -74,6 +74,7 @@ struct Recorder : IInputProvider, INotificationListener, INesMemoryHandler {
   INesMemoryHandler *sound[0x18] = {};
   uint32_t heard = kSeed;
   uint16_t heard_count = 0;
+  uint32_t seen = 0;
   static constexpr uint32_t kSeed = 2166136261u;
   static uint32_t digest(uint32_t hash, const void *data, size_t size) {
     for (size_t i = 0; i < size; i++) hash = (hash ^ ((const uint8_t *)data)[i]) * 16777619u;
@@ -85,7 +86,7 @@ struct Recorder : IInputProvider, INotificationListener, INesMemoryHandler {
     heard = digest(heard, bytes, 6), heard_count++;
   }
   void record_video(const NesPpuState &p) {
-    uint8_t row[20];
+    uint8_t row[24];
     uint32_t hashes[4] = {digest(kSeed, emu->GetMemory(MemoryType::NesNametableRam).Memory, 0x800),
                           digest(kSeed, emu->GetMemory(MemoryType::NesPaletteRam).Memory, 0x20),
                           digest(kSeed, emu->GetMemory(MemoryType::NesSpriteRam).Memory, 0x100), heard};
@@ -95,6 +96,7 @@ struct Recorder : IInputProvider, INotificationListener, INesMemoryHandler {
     row[18] = (uint8_t)(p.ScrollX | p.Control.BackgroundPatternAddr >> 12 << 3 | p.Control.SpritePatternAddr >> 12 << 4 |
                         p.Control.LargeSprites << 5 | p.Mask.BackgroundEnabled << 6 | p.Mask.SpritesEnabled << 7);
     row[19] = (uint8_t)heard_count;
+    memcpy(row + 20, &seen, 4);
     fwrite(row, 1, sizeof row, video);
     heard = kSeed, heard_count = 0;
   }
@@ -127,7 +129,8 @@ struct Recorder : IInputProvider, INotificationListener, INesMemoryHandler {
   std::condition_variable wake;
   bool done = false;
 
-  void ProcessNotification(ConsoleNotificationType type, void *) override {
+  void ProcessNotification(ConsoleNotificationType type, void *data) override {
+    if (type == ConsoleNotificationType::PpuFrameDone && video) seen = digest(kSeed, data, 256 * 240 * 2);
     // The console is new after a load or a power cycle, and has not run yet.
     if (type != ConsoleNotificationType::GameLoaded) return;
     emu->RegisterInputProvider(this);

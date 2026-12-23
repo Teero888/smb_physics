@@ -3,8 +3,9 @@
 
 /*
  * Super Mario Bros. (NES, NTSC cartridge) as a library. It plays the game
- * exactly as the console does, frames the console drops included, and draws
- * and plays nothing. The ROM is supplied by the user.
+ * exactly as the console does, frames the console drops included, and hands
+ * over the picture and what went to the sound unit if asked. The ROM is
+ * supplied by the user.
  *
  * There are no globals: worlds may be used from any number of threads, and an
  * smb_rom is only read.
@@ -162,6 +163,13 @@ typedef struct smb_sound {
   smb_sound_write writes[SMB_SOUND_WRITES];
 } smb_sound;
 
+/* The picture drawn during a tick: for each dot its color, 0x00 to 0x3f as the
+   picture unit counts them, and in bits 6 to 8 whether red, green and blue are
+   emphasized. It shows what the game had worked out in the tick before. */
+typedef struct smb_picture {
+  uint16_t dots[240][256];
+} smb_picture;
+
 /*
  * The same tick with all there is to it. Much slower: for playing, not for
  * searching.
@@ -169,9 +177,10 @@ typedef struct smb_sound {
  * The game takes the state of the pads once a frame, but a program run through
  * its glitches may do so any number of times: the first time it gets inputs[0],
  * then inputs[1] and so on, and the last one from there on. Returns how many
- * times it did. sound may be NULL.
+ * times it did. sound and picture may be NULL.
  */
-int smb_world_tick_full(smb_world *world, const smb_rom *rom, const smb_input *inputs, int count, smb_sound *sound);
+int smb_world_tick_full(smb_world *world, const smb_rom *rom, const smb_input *inputs, int count, smb_sound *sound,
+                        smb_picture *picture);
 
 /* RAM (0x800 bytes) at the very dot the tick ended on, as emulators show it.
    Differs from world->ram only in the middle of a lag frame. */

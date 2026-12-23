@@ -122,7 +122,7 @@ int main(int argc, char **argv) {
       full = world;
       smb_world_tick(&world, &rom, input);
       smb_console_tick(&console, &rom, input);
-      if (tick % 8 == 0) smb_world_tick_full(&full, &rom, &input, 1, NULL);
+      if (tick % 8 == 0) smb_world_tick_full(&full, &rom, &input, 1, NULL, NULL);
       if (!same(&world, &console) || (tick % 8 == 0 && !same(&world, &full))) {
         bad++, printf("world %d: tick %d differs from the console\n", kPlays[i].world + 1, tick);
         break;
