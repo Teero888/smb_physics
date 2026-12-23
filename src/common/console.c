@@ -349,19 +349,60 @@ COLD void run_dma(C *c, const smb_rom *rom, uint16_t address) {
   c->bus_ppu = c->bus;
 }
 
-INLINE uint8_t rd(C *c, const smb_rom *rom, uint16_t address) {
+/* Most instructions run with nothing due to happen: "fast" counts their cycles
+   in *n and settles them at the end, or before a register is touched. */
+INLINE void settle(C *c, int *n) {
+  c->cycles += (uint64_t)*n;
+  c->dot += *n * 3;
+  if (UNLIKELY(c->nmi_active))
+    for (int i = 0; i < *n; i++) sample_nmi(c);
+  *n = 0;
+}
+
+INLINE uint8_t rd(C *c, const smb_rom *rom, const bool fast, int *n, uint16_t address) {
+  uint8_t value;
+  if (fast) {
+    if (address < 0x2000) value = c->ram[address & 0x7ff];
+    else if (address >= 0x8000) value = rom->prg[address & 0x7fff];
+    else {
+      settle(c, n);
+      c->cycles++;
+      c->dot += 2;
+      value = read_register(c, rom, address);
+      c->bus = value;
+      c->dot++;
+      if (c->nmi_active) sample_nmi(c);
+      return value;
+    }
+    ++*n;
+    c->bus = value;
+    return value;
+  }
   if (UNLIKELY(c->dma)) run_dma(c, rom, address);
   cycle_begin(c, rom);
-  uint8_t value;
-  if (address < 0x2000) value = c->ram[address & 0x7ff];
-  else if (address >= 0x8000) value = rom->prg[address & 0x7fff];
-  else value = read_register(c, rom, address);
+  value = peek(c, rom, address);
   c->bus = value;
   cycle_end(c, rom);
   return value;
 }
 
-INLINE void wr(C *c, const smb_rom *rom, uint16_t address, uint8_t value) {
+INLINE void wr(C *c, const smb_rom *rom, const bool fast, int *n, uint16_t address, uint8_t value) {
+  if (fast) {
+    if (address >= 0x2000 && address < 0x8000) {
+      settle(c, n);
+      c->cycles++;
+      c->dot += 2;
+      write_register(c, rom, address, value);
+      c->bus = value;
+      c->dot++;
+      if (c->nmi_active) sample_nmi(c);
+      return;
+    }
+    if (address < 0x2000) c->ram[address & 0x7ff] = value;
+    c->bus = value;
+    ++*n;
+    return;
+  }
   cycle_begin(c, rom);
   if (address < 0x2000) c->ram[address & 0x7ff] = value;
   else if (address < 0x8000) write_register(c, rom, address, value);
@@ -371,8 +412,8 @@ INLINE void wr(C *c, const smb_rom *rom, uint16_t address, uint8_t value) {
 
 /* ---- processor ---- */
 
-#define RD(address) rd(c, rom, (uint16_t)(address))
-#define WR(address, value) wr(c, rom, (uint16_t)(address), (uint8_t)(value))
+#define RD(address) rd(c, rom, fast, n, (uint16_t)(address))
+#define WR(address, value) wr(c, rom, fast, n, (uint16_t)(address), (uint8_t)(value))
 #define NEXT() RD(c->pc++)
 #define PUSH(value) (WR(0x100 | c->sp, value), c->sp--)
 #define POP() (c->sp++, RD(0x100 | c->sp))
@@ -411,36 +452,36 @@ INLINE uint8_t ror(C *c, uint8_t v) {
 
 /* Addressing. "stores" also covers read-modify-write: those always spend the
    cycle that fixes the address up, reads only when it crosses a page. */
-INLINE uint16_t at_zero_x(C *c, const smb_rom *rom, uint8_t index) {
+INLINE uint16_t at_zero_x(C *c, const smb_rom *rom, const bool fast, int *n, uint8_t index) {
   uint8_t base = NEXT();
   RD(base);
   return (uint8_t)(base + index);
 }
-INLINE uint16_t at_absolute(C *c, const smb_rom *rom) {
+INLINE uint16_t at_absolute(C *c, const smb_rom *rom, const bool fast, int *n) {
   uint8_t low = NEXT();
   return (uint16_t)(NEXT() << 8 | low);
 }
-INLINE uint16_t indexed(C *c, const smb_rom *rom, uint16_t base, uint8_t index, bool stores) {
+INLINE uint16_t indexed(C *c, const smb_rom *rom, const bool fast, int *n, uint16_t base, uint8_t index, bool stores) {
   uint16_t address = (uint16_t)(base + index);
   uint16_t wrong = (uint16_t)((base & 0xff00) | (address & 0xff));
   if (stores || wrong != address) RD(wrong);
   return address;
 }
-INLINE uint16_t pointer(C *c, const smb_rom *rom, uint8_t zero) {
+INLINE uint16_t pointer(C *c, const smb_rom *rom, const bool fast, int *n, uint8_t zero) {
   uint8_t low = RD(zero);
   return (uint16_t)(RD((uint8_t)(zero + 1)) << 8 | low);
 }
-INLINE uint16_t at_pointer_x(C *c, const smb_rom *rom) {
+INLINE uint16_t at_pointer_x(C *c, const smb_rom *rom, const bool fast, int *n) {
   uint8_t zero = NEXT();
   RD(zero);
-  return pointer(c, rom, (uint8_t)(zero + c->x));
+  return pointer(c, rom, fast, n, (uint8_t)(zero + c->x));
 }
-INLINE uint16_t at_pointer_y(C *c, const smb_rom *rom, bool stores) {
-  uint16_t base = pointer(c, rom, NEXT());
-  return indexed(c, rom, base, c->y, stores);
+INLINE uint16_t at_pointer_y(C *c, const smb_rom *rom, const bool fast, int *n, bool stores) {
+  uint16_t base = pointer(c, rom, fast, n, NEXT());
+  return indexed(c, rom, fast, n, base, c->y, stores);
 }
 
-INLINE void branch(C *c, const smb_rom *rom, bool taken) {
+INLINE void branch(C *c, const smb_rom *rom, const bool fast, int *n, bool taken) {
   int8_t offset = (int8_t)NEXT();
   if (!taken) return;
   RD(c->pc);
@@ -450,6 +491,8 @@ INLINE void branch(C *c, const smb_rom *rom, bool taken) {
 }
 
 COLD void interrupt(C *c, const smb_rom *rom) {
+  const bool fast = false;
+  int *n = NULL;
   RD(c->pc);
   RD(c->pc);
   PUSH(c->pc >> 8);
@@ -462,7 +505,7 @@ COLD void interrupt(C *c, const smb_rom *rom) {
 }
 
 /* The stores that mix the address into the value. */
-INLINE void store_masked(C *c, const smb_rom *rom, uint16_t base, uint8_t index, uint8_t value) {
+INLINE void store_masked(C *c, const smb_rom *rom, const bool fast, int *n, uint16_t base, uint8_t index, uint8_t value) {
   uint16_t address = (uint16_t)(base + index);
   bool crossed = (address ^ base) & 0xff00;
   RD((base & 0xff00) | (address & 0xff));
@@ -472,16 +515,16 @@ INLINE void store_masked(C *c, const smb_rom *rom, uint16_t base, uint8_t index,
 }
 
 #define ZP NEXT()
-#define ZPX at_zero_x(c, rom, c->x)
-#define ZPY at_zero_x(c, rom, c->y)
-#define AB at_absolute(c, rom)
-#define ABX indexed(c, rom, at_absolute(c, rom), c->x, false)
-#define ABY indexed(c, rom, at_absolute(c, rom), c->y, false)
-#define ABXW indexed(c, rom, at_absolute(c, rom), c->x, true)
-#define ABYW indexed(c, rom, at_absolute(c, rom), c->y, true)
-#define IX at_pointer_x(c, rom)
-#define IY at_pointer_y(c, rom, false)
-#define IYW at_pointer_y(c, rom, true)
+#define ZPX at_zero_x(c, rom, fast, n, c->x)
+#define ZPY at_zero_x(c, rom, fast, n, c->y)
+#define AB at_absolute(c, rom, fast, n)
+#define ABX indexed(c, rom, fast, n, at_absolute(c, rom, fast, n), c->x, false)
+#define ABY indexed(c, rom, fast, n, at_absolute(c, rom, fast, n), c->y, false)
+#define ABXW indexed(c, rom, fast, n, at_absolute(c, rom, fast, n), c->x, true)
+#define ABYW indexed(c, rom, fast, n, at_absolute(c, rom, fast, n), c->y, true)
+#define IX at_pointer_x(c, rom, fast, n)
+#define IY at_pointer_y(c, rom, fast, n, false)
+#define IYW at_pointer_y(c, rom, fast, n, true)
 
 #define LOADS(op, zp, zpx, ab, abx, aby, ix, iy, imm)                                                                  \
   case imm: { uint8_t v = NEXT(); op; } break;                                                                         \
@@ -499,7 +542,7 @@ INLINE void store_masked(C *c, const smb_rom *rom, uint16_t base, uint8_t index,
 #define MODIFIES_ALL(op, zp, zpx, ab, abx, aby, ix, iy)                                                                \
   MODIFIES(op, zp, zpx, ab, abx) case aby: MODIFY(ABYW, op) case ix: MODIFY(IX, op) case iy: MODIFY(IYW, op)
 
-static void step(C *c, const smb_rom *rom) {
+INLINE void execute(C *c, const smb_rom *rom, const bool fast, int *n) {
   uint8_t op = NEXT();
   switch (op) {
   LOADS(c->a = nz(c, v), 0xa5, 0xb5, 0xad, 0xbd, 0xb9, 0xa1, 0xb1, 0xa9)
@@ -573,14 +616,14 @@ static void step(C *c, const smb_rom *rom) {
   case 0xd8: RD(c->pc); c->p &= (uint8_t)~FD; break;
   case 0xf8: RD(c->pc); c->p |= FD; break;
 
-  case 0x10: branch(c, rom, !(c->p & FN)); break;
-  case 0x30: branch(c, rom, c->p & FN); break;
-  case 0x50: branch(c, rom, !(c->p & FV)); break;
-  case 0x70: branch(c, rom, c->p & FV); break;
-  case 0x90: branch(c, rom, !(c->p & FC)); break;
-  case 0xb0: branch(c, rom, c->p & FC); break;
-  case 0xd0: branch(c, rom, !(c->p & FZ)); break;
-  case 0xf0: branch(c, rom, c->p & FZ); break;
+  case 0x10: branch(c, rom, fast, n, !(c->p & FN)); break;
+  case 0x30: branch(c, rom, fast, n, c->p & FN); break;
+  case 0x50: branch(c, rom, fast, n, !(c->p & FV)); break;
+  case 0x70: branch(c, rom, fast, n, c->p & FV); break;
+  case 0x90: branch(c, rom, fast, n, !(c->p & FC)); break;
+  case 0xb0: branch(c, rom, fast, n, c->p & FC); break;
+  case 0xd0: branch(c, rom, fast, n, !(c->p & FZ)); break;
+  case 0xf0: branch(c, rom, fast, n, c->p & FZ); break;
 
   case 0x4c: {
     uint16_t from = (uint16_t)(c->pc - 1);
@@ -588,6 +631,7 @@ static void step(C *c, const smb_rom *rom) {
     /* The game waits for the next frame in an instruction that jumps to
        itself: go to the last round of it before anything happens. */
     if (c->pc == from && !c->nmi_active) {
+      if (fast) settle(c, n);
       int32_t rounds = (c->next - c->dot) / 9 - 1;
       if (rounds > 0) c->dot += rounds * 9, c->cycles += (uint64_t)(rounds * 3);
     }
@@ -684,15 +728,25 @@ static void step(C *c, const smb_rom *rom) {
   } break;
   case 0x8b: c->a = nz(c, (c->a | 0xee) & c->x & NEXT()); break;
   case 0xbb: c->a = c->x = c->sp = nz(c, RD(ABY) & c->sp); break;
-  case 0x9c: { uint16_t base = AB; store_masked(c, rom, base, c->x, c->y); } break;
-  case 0x9e: { uint16_t base = AB; store_masked(c, rom, base, c->y, c->x); } break;
-  case 0x9f: { uint16_t base = AB; store_masked(c, rom, base, c->y, c->a & c->x); } break;
-  case 0x9b: { uint16_t base = AB; store_masked(c, rom, base, c->y, c->a & c->x); c->sp = c->a & c->x; } break;
-  case 0x93: { uint16_t base = pointer(c, rom, NEXT()); store_masked(c, rom, base, c->y, c->a & c->x); } break;
+  case 0x9c: { uint16_t base = AB; store_masked(c, rom, fast, n, base, c->x, c->y); } break;
+  case 0x9e: { uint16_t base = AB; store_masked(c, rom, fast, n, base, c->y, c->x); } break;
+  case 0x9f: { uint16_t base = AB; store_masked(c, rom, fast, n, base, c->y, c->a & c->x); } break;
+  case 0x9b: { uint16_t base = AB; store_masked(c, rom, fast, n, base, c->y, c->a & c->x); c->sp = c->a & c->x; } break;
+  case 0x93: { uint16_t base = pointer(c, rom, fast, n, NEXT()); store_masked(c, rom, fast, n, base, c->y, c->a & c->x); } break;
   default: /* the rest stop the processor until a reset */
     c->pc--;
     c->jammed = true;
     return;
+  }
+}
+
+static void step(C *c, const smb_rom *rom) {
+  int n = 0;
+  if (!c->nmi_active && !c->dma && c->dot + 9 * 3 < c->next) {
+    execute(c, rom, true, &n);
+    settle(c, &n);
+  } else {
+    execute(c, rom, false, &n);
   }
   if (UNLIKELY(c->nmi_ready)) interrupt(c, rom);
 }
