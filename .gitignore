@@ -6,3 +6,4 @@ __pycache__/
 *.nes
 *.fds
 *.trace
+.vscode
